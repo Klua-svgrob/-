@@ -1,0 +1,174 @@
+# FLOAT API 1.2.0
+
+`ui.lua` 和 `visuals.lua` 都直接返回库，不依赖文件系统、别的 UI 库或模块加载器。可用 GitHub Raw + loadstring 加载；Studio 中可放进 ModuleScript 后 require。普通 LocalScript 没有执行器的 loadstring / HttpGet 权限，使用 ModuleScript 接入。
+
+## UI 库
+
+```lua
+local ui = UI:Create({
+    Title = "My client",
+    Columns = 6,       -- 1–8，窄屏自动减少
+    Gap = 14,          -- 8–36 像素
+    Theme = "水影蓝",  -- 水影蓝 / 紫罗兰 / 石墨 / 雾白
+    ToggleKey = Enum.KeyCode.RightShift,
+})
+local category = ui:CreatePanel({Id = "render", Title = "Render"})
+local feature = category:AddModule({
+    Id = "my-feature", -- 同一 UI 内唯一，用于查询和状态集成
+    Text = "MyFeature",
+    Description = "鼠标悬停时显示的说明",
+    Default = false,
+    Callback = function(enabled) end,
+})
+ui:Finish() -- 初始化结束，进行第一次完整排布
+```
+
+`Id` 可以省略，此时会生成本次会话的 ID。需要稳定引用时显式提供。
+
+| 接口 | 作用 |
+|---|---|
+| `ui:CreatePanel(options)` | 创建分类悬浮窗 |
+| `category:AddModule(options)` | 创建可开关模块行 |
+| `module:Set(bool, silent?)` | 更新开关；silent 跳过业务 Callback，但仍发送状态事件 |
+| `module:SetExpanded(bool)` | 展开 / 收起该模块的设置 |
+| `category:SetCollapsed(bool)` | 折叠分类窗 |
+| `category:SetVisible(bool)` | 隐藏 / 显示分类窗 |
+| `ui:GetModule(id)` | 返回模块控制对象，未知 ID 返回 nil |
+| `ui:GetModules()` | 返回模块快照数组，每项为 `{Id, Name, Enabled, Category}` |
+| `ui:GetTheme()` | 返回主题名称和颜色表副本 |
+| `ui:SetTheme(name)` | 修改主题并通知扩展 |
+| `ui:SetTransparency(0.12)` | 分类窗背景透明度，0–0.6 |
+| `ui:SetColumns(6)` / `ui:SetGap(14)` | 修改排布并整理窗口 |
+| `ui:Reflow(true)` | 恢复自动排布并回到滚动顶部 |
+| `ui:RestoreAll()` / `ui:ExpandAll()` | 找回隐藏分类 / 展开分类 |
+| `ui:SetVisible(bool)` | 显示 / 隐藏 ClickGUI，不影响独立视觉 HUD |
+| `ui:Destroy()` | 清理输入、UI 和附着扩展 |
+| `ui:On(event, callback)` | 订阅生命周期或状态事件 |
+| `connection:Disconnect()` | 取消订阅 |
+| `ui:CreateLayer(name, displayOrder?)` | 创建和 UI 同一挂载位置的独立 ScreenGui |
+| `ui:RemoveLayer(layer)` | 删除通过 CreateLayer 创建的图层 |
+| `ui:Dispatch(callback, ...)` | 从库加载时捕获的协程上下文调度扩展代码 |
+
+事件回调同步执行，宜轻量且不 yield。要创建实例或执行复杂代码时使用 `ui:Dispatch`，不要在 On 事件里阻塞布局和输入。
+
+| event | callback 参数 |
+|---|---|
+| `ModuleChanged` | module, enabled |
+| `ModuleRegistered` | module |
+| `ThemeChanged` | name, paletteCopy |
+| `VisibilityChanged` | visible |
+| `Destroying` | 无；只触发一次，此时 UI.Alive 已为 false |
+
+```lua
+local observer = ui:On("ModuleChanged", function(module, enabled)
+    print(module.Id, enabled)
+end)
+observer:Disconnect()
+```
+
+## 控件
+
+下面方法同时适用于 category 与 module；放在 module 内的控件会随右键展开。
+
+```lua
+local toggle = feature:AddToggle({Text="Enabled", Default=false,
+    Callback=function(value) end})
+local slider = feature:AddSlider({Text="Amount", Min=0, Max=100,
+    Step=1, Default=50, Format="%d", Callback=function(value) end})
+local select = feature:AddDropdown({Text="Mode", Values={"A","B"},
+    Default="A", Callback=function(value) end})
+local input = feature:AddTextBox({Text="Name", Default="", Multiline=false,
+    Placeholder="Type here", Callback=function(value) end})
+local button = feature:AddButton({Text="Run", Callback=function() end})
+local label = feature:AddLabel({Text="Description", Size=12, Bold=false})
+feature:AddSection("Section title")
+
+toggle:Set(true)        -- 触发业务回调
+slider:Set(25, true)    -- 静默更新，不触发业务回调
+input:Set("New text")
+button:SetText("Done")
+label:Set("Updated")
+```
+
+初始值不调用 Callback。输入框在失去焦点时提交修改。业务 Callback 经保护调度，报错输出到 warn，不会让 UI 整体停止。UI 卸载后的未开始回调不再执行；接入者启动的长期任务仍应自行清理。
+
+## 单独选择视觉模块
+
+只加载 `ui.lua` 不包含任何视觉扩展，也不会隐式下载它。`visuals.lua` 加载时只返回库；调用 Attach 后默认所有功能关闭，不创建 HUD、修改 Lighting / FOV 或注册帧更新。
+
+```lua
+local visuals = Visuals:Attach(ui) -- 没有副作用的默认接入
+local controls = visuals:CreateControls(renderCategory) -- 可选，生成十三个关闭的开关
+
+visuals:SetEnabled("Watermark", true)
+visuals:Configure("Watermark", {Label="My client"})
+visuals:SetEnabled("ArrayList", true)
+```
+
+也可以不创建 CreateControls，完全由自己的 UI / 配置调用接口：
+
+```lua
+local visuals = Visuals:Attach(ui, {
+    MaxEntities=48, -- 最多追踪 1–128 个其他玩家，默认 48
+    Enabled={Watermark=true, ArrayList=true}, -- 只有显式 true 的项目启动
+    Options={Watermark={Label="My client"}, FOV={Value=95}},
+})
+```
+
+同一 UI 再次 Attach 返回已有控制器；不会重复创建图层。`CreateControls` 每个控制器只能调用一次。可以给它传 `{Prefix="my-visuals"}` 修改控制模块 ID 前缀，默认是 `visuals/<Feature>`。
+
+| 接口 | 作用 |
+|---|---|
+| `Visuals:GetFeatures()` | 返回支持的功能名数组 |
+| `Visuals:Attach(ui, options?)` | 创建可选视觉控制器 |
+| `visuals:SetEnabled(name, bool)` | 单独开关功能，可链式调用 |
+| `visuals:IsEnabled(name)` | 查询功能是否启用 |
+| `visuals:Configure(name, options)` | 校验并应用配置，可链式调用 |
+| `visuals:GetState()` | 返回 Enabled、Options 和 LastError 快照 |
+| `visuals:CreateControls(category, options?)` | 可选的现成 Render 菜单 |
+| `visuals:SetTarget(player / model / part / nil)` | 由接入者指定 TargetHUD 目标 |
+| `visuals:Notify(title, body, options?)` | 仅当 Notifications 开启时显示通知，返回是否接受 |
+| `visuals:Destroy()` | 仅卸载视觉扩展，保留 ClickGUI |
+
+Destroy 后原 Render 菜单行仍存在，回调不再执行。需要重新创建整套控制菜单时销毁旧 UI 并创建新的实例。UI Destroy 时扩展会自动卸载。
+
+## 支持的视觉功能
+
+这些是 Roblox 的对应实现，借鉴水影常见视觉模块的组织和显示方式；不包含 Minecraft 代码或游戏专有资源。
+
+| 功能名 | 行为 | 主要配置（默认值） |
+|---|---|---|
+| Watermark | 左上角名称和实测 FPS | Label="FLOAT", Position=UDim2.fromOffset(16,70) |
+| ArrayList | 右上角已开启模块，按文字宽度排序 | MaxRows=24, Position=UDim2.new(1,-16,0,70) |
+| Notifications | 模块开关通知与接入者消息，最多四条 | Duration=3 秒 |
+| TargetHUD | 由 SetTarget 提供目标的名称与实时血量 | Position=UDim2.new(0.5,0,1,-48) |
+| Keystrokes | WASD / 空格 / 左右键与 CPS | ShowCPS=true, Position=UDim2.new(0,16,1,-16) |
+| Crosshair | 屏幕中心四线准星 | Size=7, Gap=4, Thickness=2 |
+| ESP | 已复制角色的屏幕方框或角框与血条 | Style="Box" / "Corner", HealthBar=true |
+| NameTags | 名称、血量与摄像机距离 | ShowDistance=true, ShowHealth=true |
+| Tracers | 从屏幕底部/中心/光标连到角色 | Origin="Bottom" / "Center" / "Mouse" |
+| Chams | Roblox 原生 Highlight | ThroughWalls=false, FillTransparency=0.7 |
+| Fullbright | 明亮环境与关闭阴影 | Brightness=3 |
+| Ambience | 环境光、时间和雾 | ClockTime=14, Ambient, OutdoorAmbient, FogEnd=100000 |
+| FOV | 当前相机视野 | Value=90，允许 30–120 |
+
+ESP / NameTags / Tracers / Chams 均支持 `MaxDistance=1000` 和 `EnemiesOnly=true`。距离单位为 Roblox studs，不换算 Minecraft 方块或米。旁观/未设队伍玩家按实际 Team 和 Neutral 判断，LocalPlayer 自身始终排除。
+
+Crosshair / ESP / Tracers / Chams 支持 `Color=Color3` 和 `UseTheme=true`。Configure 单独传 Color 时会自动切换为固定颜色；传 `{UseTheme=true}` 恢复跟随 UI 强调色。Chams 默认遮挡模式，需要显式设置 ThroughWalls=true 才切到 AlwaysOnTop。
+
+```lua
+visuals:Configure("ESP", {Style="Corner", MaxDistance=500, EnemiesOnly=true})
+visuals:SetEnabled("ESP", true)
+visuals:Configure("Tracers", {Origin="Center", Color=Color3.fromRGB(200,160,255)})
+visuals:SetEnabled("Tracers", true)
+visuals:SetTarget(targetPlayer) -- 不扫描或选择战斗目标
+visuals:SetEnabled("TargetHUD", true)
+visuals:SetEnabled("Notifications", true)
+visuals:Notify("Loaded", "My modules are ready", {Duration=3})
+```
+
+仅绘制当前客户端可访问的角色，处理角色消失、重生、离开、距离过滤和相机更换。不猜测游戏对象协议。ESP 等屏幕图形用原生 GuiObject，Chams 用原生 Highlight，不依赖 Drawing / getgc / hook。
+
+Fullbright 与 Ambience 重叠时 Ambience 的指定属性优先。活动期间会记录游戏对相关属性的最新修改；停用后恢复最新游戏基线，不覆盖扩展已不再拥有的外部值。FOV 对新旧相机分别保存与恢复。环境功能使用属性事件，单独启用它们不注册逐帧扫描。实体更新限制为约 20 Hz，成员列表约 2 Hz，HUD 约 20 Hz；FPS 使用实际帧采样。禁用所有动态显示后释放 RenderStepped 监听。
+
+没有 attach 视觉扩展时主库不访问 Lighting、不枚举玩家、不创建 Highlight。实际字体、渲染、StreamingEnabled 对象可见性及执行器能力仍需要在 Roblox 里验证。
