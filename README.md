@@ -17,12 +17,12 @@
 
 ## GitHub 上传与引用
 
-解压发布用 ZIP，把 `FLOAT-ClickGUI` 内的文件上传到仓库根目录。最低必需文件为 `ui.lua`，按需额外上传 `visuals.lua`；建议保留 README、API 文档、示例和 LICENSE。ZIP 通过白名单打包，不包含备份、本机登录或工作区其他脚本。当前只是生成上传包，不自动发布到 GitHub。
+仓库：[Klua-svgrob/-](https://github.com/Klua-svgrob/-)，默认分支为 `main`。本地发布文件直接放在 `原生悬浮窗UI/ui存放/`，上传时把这个目录里的文件和 checks 子目录放到仓库根目录，不要再套一层 ui存放 文件夹。
 
-下面把 YOUR_NAME / YOUR_REPO 换成实际账号与仓库名；仓库须能通过相应 Raw 地址访问，分支为 main。稳定发布可把 main 换成已创建的版本 tag 或 commit SHA。
+`example.lua`、`visuals.example.lua` 和下面示例已使用该仓库的 Raw 地址。最低必需文件为 `ui.lua`，需要视觉功能时额外上传 `visuals.lua`；建议一并上传文档、示例和 LICENSE。稳定发布可把 main 换成已创建的版本 tag 或 commit SHA。本地更新不会自动推送到 GitHub。
 
 ```lua
-local BASE = "https://raw.githubusercontent.com/YOUR_NAME/YOUR_REPO/main/"
+local BASE = "https://raw.githubusercontent.com/Klua-svgrob/-/main/"
 local UI = loadstring(game:HttpGet(BASE.."ui.lua"))()
 local ui = UI:Create({Title="My client", Columns=6})
 local render = ui:CreatePanel({Id="render", Title="Render"})
@@ -87,7 +87,7 @@ UI 示例中 Render → ClickGUI 默认展开，可切换水影蓝 / 紫罗兰 /
 `ui.lua` 返回 Library，`visuals.lua` 返回可选 Visuals。`demo.luau` 与 `visual-demo.luau` 是两个示例源。`build.py` 生成独立的 demo.lua / visuals-demo.lua。若使用 readfile，先把源码放进执行器可访问的 workspace。
 
 ```lua
-local Library = loadstring(readfile("原生悬浮窗UI/ui.lua"))()
+local Library = loadstring(readfile("ui.lua"))()
 local ui = Library:Create({Title="我的 ClickGUI", Columns=6, Theme="水影蓝"})
 local panel = ui:CreatePanel({Title="Render"})
 local module = panel:AddModule({Text="MyModule", Default=false,
@@ -112,14 +112,14 @@ ui:Finish()
 ```text
 python build.py
 python checks/run.py
-python package.py
+python sync.py
 ```
 
-测试需要 `luau` 和 `luau-compile` 在 PATH 中，或设置 `LUAU_DIR` 指向存放这两个程序的目录。Windows 使用对应 `.exe`。本地原工作区已有 Luau CLI 时会自动复用；发布包不包含编译器。
+`sync.py` 重新构建示例后，把白名单内文件直接更新到同目录的 `ui存放/`，不创建 ZIP，不删除目标目录中额外的文件。可用 `--output PATH` 指定目录，用 `--check` 检查目录与源文件是否一致。测试需要 `luau` 和 `luau-compile` 在 PATH 中，或设置 `LUAU_DIR` 指向存放这两个程序的目录。Windows 使用对应 `.exe`。本地原工作区已有 Luau CLI 时会自动复用；发布文件不包含编译器。
 
 当前通过 194 项 UI 检查、67 项视觉接口/恢复检查及 7 项编译检查。测试覆盖默认不启用、不隐式加载、模块事件、独立卸载、原生绘制、同队/距离过滤、角色重生、光照重叠与游戏基线恢复、相机更换和完整清理。尚未在 Roblox 实机中验证。
 
-`checks/scene.json` 导出模拟器中实际创建的原生 GUI 属性；`python checks/preview.py` 使用 Pillow 与 Windows 字体生成预览，字体为近似替代，背景为示意网格。重新运行测试后可以重新生成 scene.json，ZIP 不包含该中间文件。
+`checks/scene.json` 导出模拟器中实际创建的原生 GUI 属性；`python checks/preview.py` 使用 Pillow 与 Windows 字体生成预览，字体为近似替代，背景为示意网格。重新运行测试后可以重新生成 scene.json，发布目录不包含该中间文件。
 
 ## 许可证
 

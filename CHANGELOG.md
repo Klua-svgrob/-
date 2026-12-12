@@ -7,7 +7,8 @@
 - Split visual features into optional visuals.lua. Importing, attaching and creating controls leave all effects disabled.
 - Added Watermark, ArrayList, Notifications, TargetHUD, Keystrokes, Crosshair, ESP, NameTags, Tracers, Chams, Fullbright, Ambience and FOV.
 - Added explicit control creation and independent extension unloading, with UI-destroy cleanup, lighting/camera restoration and bounded entity tracking.
-- Added standalone UI and visual demos, GitHub Raw examples, API reference, MIT license, portable checks and source ZIP packaging.
+- Added standalone UI and visual demos, GitHub Raw examples, API reference, MIT license and portable checks.
+- Release files sync directly to ui存放/ with sync.py; examples target Klua-svgrob/- on main.
 
 ## 1.1.0
 

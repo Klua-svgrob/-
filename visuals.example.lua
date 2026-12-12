@@ -1,5 +1,5 @@
 -- Explicit opt-in. This file shows UI + separate optional visual controller.
-local BASE="https://raw.githubusercontent.com/YOUR_NAME/YOUR_REPO/main/"
+local BASE="https://raw.githubusercontent.com/Klua-svgrob/-/main/"
 local UI=loadstring(game:HttpGet(BASE.."ui.lua"))()
 local ui=UI:Create({Title="My client",Columns=3})
 local render=ui:CreatePanel({Id="render",Title="Render"})

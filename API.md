@@ -2,6 +2,14 @@
 
 `ui.lua` 和 `visuals.lua` 都直接返回库，不依赖文件系统、别的 UI 库或模块加载器。可用 GitHub Raw + loadstring 加载；Studio 中可放进 ModuleScript 后 require。普通 LocalScript 没有执行器的 loadstring / HttpGet 权限，使用 ModuleScript 接入。
 
+仓库为 https://github.com/Klua-svgrob/- ，上传到 main 分支根目录后可分别使用：
+
+```lua
+local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Klua-svgrob/-/main/ui.lua"))()
+-- 可选；只需要 UI 时省略这一行。
+local Visuals = loadstring(game:HttpGet("https://raw.githubusercontent.com/Klua-svgrob/-/main/visuals.lua"))()
+```
+
 ## UI 库
 
 ```lua

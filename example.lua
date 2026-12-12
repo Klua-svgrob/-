@@ -1,5 +1,5 @@
--- Load only the UI. Replace the repository URL after uploading to GitHub.
-local BASE="https://raw.githubusercontent.com/YOUR_NAME/YOUR_REPO/main/"
+-- Load only the UI from the repository root.
+local BASE="https://raw.githubusercontent.com/Klua-svgrob/-/main/"
 local UI=loadstring(game:HttpGet(BASE.."ui.lua"))()
 local ui=UI:Create({Title="My client",Columns=6,Theme="水影蓝"})
 local render=ui:CreatePanel({Id="render",Title="Render"})
