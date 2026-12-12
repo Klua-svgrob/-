@@ -1,14 +1,16 @@
 -- FLOAT · 水影风格 ClickGUI · 多悬浮窗瀑布布局 · 原生 Luau
 local Library = (function()
--- FLOAT 1.4 · native Roblox / Luau ClickGUI, inspired by LiquidBounce.
+-- FLOAT 1.5 · native Roblox / Luau ClickGUI, inspired by LiquidBounce.
 -- No dependencies, HTTP requests, hooks or external assets.
-local Library = {Version = "1.4.0"}
+local Library = {Version = "1.5.0"}
 local Players = game:GetService("Players")
 local Input = game:GetService("UserInputService")
 local Run = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 local GuiService = game:GetService("GuiService")
 local TextService = game:GetService("TextService")
+local actionAvailable,Actions=pcall(function() return game:GetService("ContextActionService") end)
+if not actionAvailable then Actions=nil end
 local Environment = type(getgenv) == "function" and getgenv() or _G
 local FONT = Enum.Font.SourceSans
 local BOLD = Enum.Font.SourceSansBold
@@ -261,6 +263,9 @@ local function inputKey(input)
     if input.UserInputType==Enum.UserInputType.Keyboard then return input.KeyCode.Name end
     for _,name in ipairs({"MouseButton1","MouseButton2","MouseButton3"}) do if input.UserInputType==Enum.UserInputType[name] then return name end end
 end
+local function isMouseButton(input)
+    return input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.MouseButton2 or input.UserInputType==Enum.UserInputType.MouseButton3
+end
 local function validKey(value)
     if typeof(value)=="EnumItem" then value=value.Name end
     if value==nil or value=="" or value=="None" then return "None" end
@@ -272,6 +277,7 @@ local function validKey(value)
 end
 function UI:_releaseKeys()
     self.KeysDown={}
+    self.PressEvents=setmetatable({},{__mode="k"})
     for _,binding in ipairs(self.Keybinds) do binding:_release() end
 end
 function UI:_cancelCapture()
@@ -280,6 +286,106 @@ function UI:_cancelCapture()
     self.KeyCapture=nil
     if Environment.__FloatKeyCapture==capture then Environment.__FloatKeyCapture=nil end
     capture:_render()
+    self:_refreshActions()
+end
+function UI:_ownsInput(input)
+    return self.ActionInputs[input.KeyCode]==true or self.ActionInputs[input.UserInputType]==true
+end
+function UI:IsInputReserved(input)
+    if not self.Alive or not self.ExclusiveKeys then return false end
+    if self.KeyCapture then return inputKey(input)~=nil end
+    return not Input:GetFocusedTextBox() and not (self.Visible and isMouseButton(input)) and self:_ownsInput(input)
+end
+function UI:_beginInput(input,processed,fromAction)
+    local record=self.PressEvents[input]
+    if record and record.Down then
+        if record.Consumed or not fromAction then return record.Consumed end
+    else record={Down=true,Consumed=false}; self.PressEvents[input]=record end
+    local consumed=false
+    if self.KeyCapture then consumed=self:_keyInput(input,processed)
+    elseif not Input:GetFocusedTextBox() and not (self.Visible and isMouseButton(input)) then
+        if input.KeyCode==self.ToggleKey then
+            if not self.MenuPress then
+                self.MenuPress=input.KeyCode
+                Environment.__FloatConsumedInput=input
+                self:Dispatch(function() self:SetVisible(not self.Visible) end)
+            end
+            consumed=true
+        else consumed=self:_keyInput(input,fromAction and false or processed) end
+    end
+    record.Consumed=record.Consumed or consumed
+    return record.Consumed
+end
+function UI:_endInput(input)
+    local record=self.PressEvents[input]
+    if record and record.Ended then return record.Consumed end
+    if record then record.Down=false; record.Ended=true end
+    if input.KeyCode==self.MenuPress then self.MenuPress=nil end
+    local key=inputKey(input)
+    if key then
+        self.KeysDown[key]=nil
+        for _,binding in ipairs(self.Keybinds) do if binding.Value==key then binding:_release() end end
+    end
+    return record and record.Consumed or false
+end
+function UI:_refreshActions()
+    if not self.Alive or not self.ExclusiveKeys or not Actions then
+        if self.ActionBound and Actions then pcall(function() Actions:UnbindAction(self.ActionName) end) end
+        self.ActionBound=false; self.ActionSignature=nil; self.ActionInputs={}
+        self.ActionError=self.ExclusiveKeys and not Actions and "ContextActionService unavailable; only UI input routing is active" or nil
+        return
+    end
+    local inputs,signature={},{}
+    local function add(value,label) if not inputs[value] then inputs[value]=true; signature[#signature+1]={Value=value,Label=label} end end
+    add(self.ToggleKey,"key:"..self.ToggleKey.Name)
+    for _,binding in ipairs(self.Keybinds) do
+        if binding.Value~="None" and not binding.Passive and binding.Mode~="Always" and binding.Consume then
+            local value
+            if binding.Value:match("^MouseButton%d$") then value=Enum.UserInputType[binding.Value] else value=Enum.KeyCode[binding.Value] end
+            add(value,"bind:"..binding.Value)
+        end
+    end
+    if self.KeyCapture then
+        for _,name in ipairs({"Keyboard","MouseButton1","MouseButton2","MouseButton3"}) do add(Enum.UserInputType[name],"capture:"..name) end
+    end
+    table.sort(signature,function(a,b) return a.Label<b.Label end)
+    local labels,values={},{}
+    for _,item in ipairs(signature) do labels[#labels+1]=item.Label; values[#values+1]=item.Value end
+    local key=table.concat(labels,"|")
+    if self.ActionSignature==key and self.ActionBound then return end
+    -- Keep the signature and ownership set ready before BindAction can cancel
+    -- the previous mapping. UIS and CAS share one physical-input state table.
+    self.ActionInputs=inputs
+    local ok,reason=pcall(function()
+        Actions:BindActionAtPriority(self.ActionName,function(_,state,input)
+            if not self.Alive or not self.ExclusiveKeys then return Enum.ContextActionResult.Pass end
+            local previous=self.PressEvents[input]
+            local owned=previous and (state~=Enum.UserInputState.Begin or previous.Down) and previous.Consumed
+                or (not Input:GetFocusedTextBox() and not (self.Visible and isMouseButton(input)) and self:_ownsInput(input))
+            if self.KeyCapture then owned=true end
+            if state==Enum.UserInputState.Begin then
+                self:_beginInput(input,false,true)
+            elseif state==Enum.UserInputState.End or state==Enum.UserInputState.Cancel then self:_endInput(input) end
+            return owned and Enum.ContextActionResult.Sink or Enum.ContextActionResult.Pass
+        end,false,self.InputPriority,table.unpack(values))
+    end)
+    self.ActionBound=ok; self.ActionSignature=ok and key or nil
+    self.ActionError=not ok and tostring(reason) or nil
+    if not ok then pcall(function() Actions:UnbindAction(self.ActionName) end); self.ActionInputs={} end
+end
+function UI:SetExclusiveKeys(value)
+    assert(type(value)=="boolean","ExclusiveKeys must be boolean")
+    self.ExclusiveKeys=value; self:_releaseKeys(); self:_refreshActions()
+    return self
+end
+function UI:SetToggleKey(value)
+    if type(value)=="string" then value=Enum.KeyCode[value] end
+    assert(typeof(value)=="EnumItem" and value.EnumType==Enum.KeyCode,"ToggleKey must be Enum.KeyCode")
+    self.ToggleKey=value; self.MenuPress=nil; self:_refreshActions()
+    return self
+end
+function UI:GetInputRoutingState()
+    return {Enabled=self.ExclusiveKeys,Bound=self.ActionBound==true,Priority=self.InputPriority,Error=self.ActionError}
 end
 function UI:_keyInput(input,processed)
     local key=inputKey(input)
@@ -314,7 +420,7 @@ function Panel:AddKeybind(options)
     local keyButton=ui:_button(item.Frame,""); keyButton.Position=UDim2.new(1,-118,0,2); keyButton.Size=UDim2.fromOffset(64,24)
     local modeButton=ui:_button(item.Frame,""); modeButton.Position=UDim2.new(1,-50,0,2); modeButton.Size=UDim2.fromOffset(50,24)
     local binding={UI=ui,Target=options.Target,Value=validKey(options.Default),Mode="Toggle",Held=false,Active=false,
-        Object=keyButton,ModeButton=modeButton,AllowMenuKey=options.AllowMenuKey==true,Passive=options.Passive==true}
+        Object=keyButton,ModeButton=modeButton,AllowMenuKey=options.AllowMenuKey==true,Passive=options.Passive==true,Consume=options.Consume~=false}
     function binding:_render()
         keyButton.Text=ui.KeyCapture==self and "…" or self.Value
         modeButton.Text=self.Mode
@@ -341,6 +447,7 @@ function Panel:AddKeybind(options)
         value=validKey(value)
         assert(value=="None" or value~=ui.ToggleKey.Name or self.AllowMenuKey,"Menu key is reserved")
         self:_release(); self.Value=value; ui:_cancelCapture(); self:_render()
+        ui:_refreshActions()
         if not silent then ui:_call(options.Callback,self.Value,self.Mode) end
     end
     binding.SetValue=binding.Set
@@ -348,13 +455,18 @@ function Panel:AddKeybind(options)
         assert(mode=="Toggle" or mode=="Hold" or mode=="Always","Unknown keybind mode")
         self:_release(); self.Mode=mode; self:_render()
         if mode=="Always" and self.Target then self:_activate(true) end
+        ui:_refreshActions()
         if not silent then ui:_call(options.Callback,self.Value,self.Mode) end
     end
+    function binding:SetConsume(value)
+        assert(type(value)=="boolean","Consume must be boolean")
+        self.Consume=value; ui:_refreshActions(); return self
+    end
     function binding:BeginCapture()
-        ui:_cancelCapture(); ui.KeyCapture=self; Environment.__FloatKeyCapture=self; self:_render()
+        ui:_cancelCapture(); ui.KeyCapture=self; Environment.__FloatKeyCapture=self; self:_render(); ui:_refreshActions()
     end
     binding:SetMode(options.Mode or "Toggle",true)
-    binding:_render(); ui.Keybinds[#ui.Keybinds+1]=binding
+    binding:_render(); ui.Keybinds[#ui.Keybinds+1]=binding; ui:_refreshActions()
     ui:_connect(keyButton.Activated,function() binding:BeginCapture() end)
     local function cycle()
         local modes={"Toggle","Hold","Always"}; binding:SetMode(modes[table.find(modes,binding.Mode)%3+1])
@@ -390,6 +502,7 @@ end
 function UI:Destroy(fromGui)
     if not self.Alive then return end
     self.Alive = false
+    self:_refreshActions()
     self:_cancelCapture(); self:_releaseKeys()
     self:_emit("Destroying")
     self.Interaction = nil
@@ -740,7 +853,9 @@ function Library:Create(options)
     options=options or {}
     local old=Environment.__FloatingWaterfallUI
     if type(old)=="table" and type(old.Destroy)=="function" then old:Destroy() end
+    Environment.__FloatInputSerial=(tonumber(Environment.__FloatInputSerial) or 0)+1
     local self=setmetatable({Alive=true,Visible=true,Building=true,Version=Library.Version,Panels={},Modules={},ModuleIds={},Listeners={},Layers={},Connections={},Bindings={},Renderers={},TextBoxes={},Keybinds={},KeysDown={},
+        PressEvents=setmetatable({},{__mode="k"}),ExclusiveKeys=options.ExclusiveKeys~=false,InputPriority=10000,ActionInputs={},ActionName="FLOAT_ExclusiveKeys_"..Environment.__FloatInputSerial,
         Columns=math.clamp(math.floor(finite(options.Columns,6)),1,8),Gap=math.clamp(finite(options.Gap,14),8,36),
         Theme=Themes[options.Theme] or Themes["水影蓝"],ThemeName=Themes[options.Theme] and options.Theme or "水影蓝",
         Transparency=0.12,AutoLayout=true,Front=20,HintsEnabled=true,MouseBinding="FLOAT_Waterfall_Mouse",
@@ -767,8 +882,7 @@ function Library:Create(options)
     self:_connect(hide.Activated,function() self:SetVisible(false) end)
     self:_connect(close.Activated,function() self:Destroy() end)
     self:_connect(Input.InputBegan,function(input,processed)
-        if self:_keyInput(input,processed) then return end
-        if not processed and not Input:GetFocusedTextBox() and input.KeyCode==self.ToggleKey then self:SetVisible(not self.Visible) end
+        self:_beginInput(input,processed,false)
     end)
     self:_connect(Input.InputChanged,function(input)
         local action=self.Interaction
@@ -786,12 +900,11 @@ function Library:Create(options)
         end
     end)
     self:_connect(Input.InputEnded,function(input)
-        local key=inputKey(input)
-        if key then self.KeysDown[key]=nil; for _,binding in ipairs(self.Keybinds) do if binding.Value==key then binding:_release() end end end
+        self:_endInput(input)
         local action=self.Interaction
         if action and (action.Input==input or action.Input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType==Enum.UserInputType.MouseButton1) then self:_stopInteraction() end
     end)
-    self:_connect(Input.WindowFocusReleased,function() self:_stopInteraction(); self:_releaseKeys(); self:_cancelCapture() end)
+    self:_connect(Input.WindowFocusReleased,function() self.MenuPress=nil; self:_stopInteraction(); self:_releaseKeys(); self:_cancelCapture() end)
     local function cameraChanged()
         if self.CameraConnection then self.CameraConnection:Disconnect() end
         local camera=Workspace.CurrentCamera
@@ -801,7 +914,7 @@ function Library:Create(options)
     self:_connect(Workspace:GetPropertyChangedSignal("CurrentCamera"),cameraChanged)
     self:_connect(self.ScreenGui.Destroying,function() self:Destroy(true) end)
     Environment.__FloatingWaterfallUI=self
-    self:_mouse(true); cameraChanged()
+    self:_refreshActions(); self:_mouse(true); cameraChanged()
     return self
 end
 function UI:Finish()

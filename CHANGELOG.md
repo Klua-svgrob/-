@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.0
+
+- Added default local ContextActionService input priority with Sink for owned menu/module bindings.
+- Unified UIS/CAS input state to prevent duplicate toggles and support cancellation, capture and rebinding.
+- Added SetExclusiveKeys, SetToggleKey, GetInputRoutingState, IsInputReserved and per-binding SetConsume.
+- Pass through text input and menu mouse clicks; release action mappings on failure, disabling and unload.
+- A1's own input guards now consult the UI reservation state. This does not filter server traffic or raw input listeners in other scripts.
+
+## 1.4.1
+
+- Fixed the reserved menu key being ignored when Roblox marks input as processed.
+- Dispatch menu visibility changes through the captured UI callback context.
+- Added menu repeat suppression and focus-loss recovery while preserving text-input and binding-capture priority.
+
 ## 1.4.0
 
 - Added a Bind row to normal modules with key capture, clearing and Toggle/Hold/Always modes.

@@ -1,4 +1,4 @@
-# FLOAT API 1.4.0
+# FLOAT API 1.5.0
 
 `ui.lua` 和 `visuals.lua` 都直接返回库，不依赖文件系统、别的 UI 库或模块加载器。可用 GitHub Raw + loadstring 加载；Studio 中可放进 ModuleScript 后 require。普通 LocalScript 没有执行器的 loadstring / HttpGet 权限，使用 ModuleScript 接入。
 
@@ -19,6 +19,7 @@ local ui = UI:Create({
     Gap = 14,          -- 8–36 像素
     Theme = "水影蓝",  -- 水影蓝 / 紫罗兰 / 石墨 / 雾白
     ToggleKey = Enum.KeyCode.RightShift,
+    ExclusiveKeys = true, -- 默认：优先处理菜单键与已绑定功能键
 })
 local category = ui:CreatePanel({Id = "render", Title = "Render"})
 local feature = category:AddModule({
@@ -52,6 +53,10 @@ ui:Finish() -- 初始化结束，进行第一次完整排布
 | `ui:Reflow(true)` | 恢复自动排布并回到滚动顶部 |
 | `ui:RestoreAll()` / `ui:ExpandAll()` | 找回隐藏分类 / 展开分类 |
 | `ui:SetVisible(bool)` | 显示 / 隐藏 ClickGUI，不影响独立视觉 HUD |
+| `ui:SetToggleKey(Enum.KeyCode / name)` | 改变菜单键并立即刷新优先输入映射 |
+| `ui:SetExclusiveKeys(bool)` | 启用 / 停用本地高优先级输入处理 |
+| `ui:GetInputRoutingState()` | 返回 Enabled / Bound / Priority / Error 状态 |
+| `ui:IsInputReserved(inputObject)` | 接入脚本可在自己的原始输入监听里检查是否应让 UI 优先处理 |
 | `ui:Destroy()` | 清理输入、UI 和附着扩展 |
 | `ui:On(event, callback)` | 订阅生命周期或状态事件 |
 | `connection:Disconnect()` | 取消订阅 |
@@ -118,6 +123,30 @@ feature.Keybind:Set("None")
 Toggle 每次物理按下切换一次，忽略重复按下事件。Hold 按住期间启用，松开、失焦、重新绑定时恢复按下前的模块状态。Always 不依赖按键，设定时启用模块。Esc 取消录入，Backspace / Delete 清空绑定。录入期间不触发菜单或已绑定模块。隐藏菜单仍可使用模块热键；文本输入时不触发。
 
 分类或模块也可直接 `:AddKeybind({Text="Action", Default="LeftAlt", Mode="Hold", OnState=function(active) end, Callback=function(key,mode) end})` 创建独立绑定。OnState 处理按键状态，Callback 只处理键位/模式变更；`Target=module` 可驱动某个模块。`Passive=true` 只负责录入与显示，不接管触发行为。
+
+### 本地高优先级输入
+
+默认 `ExclusiveKeys=true`。库用 ContextActionService:BindActionAtPriority 注册优先级 10000 的动作，只接收菜单键、非 Passive / 非 Always 且有实际键位的绑定。返回 Sink 阻止较低优先级动作继续处理；不修改服务器事件或游戏的输入连接。
+
+```lua
+ui:SetExclusiveKeys(true)
+print(ui:GetInputRoutingState().Bound) -- 真实注册结果，失败原因在 Error
+module.Keybind:SetConsume(false)       -- 该绑定恢复普通输入方式
+module.Keybind:SetConsume(true)
+ui:SetToggleKey("Insert")              -- 不直接赋值 ui.ToggleKey，以便即时更新映射
+
+-- 你自己的额外输入监听可以主动让出 UI 已保留的键：
+UserInputService.InputBegan:Connect(function(input, processed)
+    if ui:IsInputReserved(input) then return end
+    -- other client actions
+end)
+```
+
+独立 AddKeybind 还可传 `Consume=false` 初始化为普通输入。未绑定的键继续 Pass，输入框打字时放行。菜单显示时暂停鼠标功能键，避免点击设置时同时启用模块；录入新键期间仍可选择鼠标按键。隐藏菜单后鼠标功能键恢复。
+
+CAS 与 UserInputService 使用同一份输入去重状态，处理回调先后顺序、Hold End / Cancel、录入新键和菜单改绑。卸载会 UnbindAction；服务不可用或注册失败时 Bound=false，并保留普通 UI 输入路径。
+
+这个机制仅覆盖本地动作优先级。其他脚本的原始 UserInputService 监听、IsKeyDown 轮询和独立远程调用不受 Sink 全局屏蔽；服务端不会直接从本库接收键位，但仍可能从游戏原有逻辑收到相应消息。接口不保证全局独占或阻断服务器通信。
 
 ### 颜色和动态选项
 

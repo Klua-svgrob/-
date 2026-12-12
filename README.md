@@ -1,4 +1,4 @@
-# FLOAT · 水影风格 ClickGUI 1.4
+# FLOAT · 水影风格 ClickGUI 1.5
 
 可上传 GitHub 的 Roblox / Luau 原生 UI 库。**主 UI 和视觉扩展分开**：只需要界面时加载 `ui.lua`；需要视觉功能时另加载 `visuals.lua`，由使用者逐项启用。库自身不下载外部脚本、字体或素材。
 
@@ -84,6 +84,10 @@ visuals:Destroy()
 
 右键设置第一行是 **Bind**：点击键位后按新键；Esc 取消，Backspace / Delete 清除。点击旁边模式切换 Toggle / Hold / Always。支持鼠标左/右/中键；菜单隐藏后模块快捷键继续工作，输入文本时不触发。RightShift 默认预留给菜单。`module:SetKeybind("K","Toggle")` 可以由脚本设置，`Keybind=false` 可以不创建这一行。
 
+默认启用本地快捷键优先处理：通过 ContextActionService 以 10000 优先级接收菜单键和已绑定功能键，返回 Sink 阻止较低优先级动作继续处理。录入新键时也临时优先接收输入；清除、改绑或卸载会释放对应映射。UI 与动作回调共享去重状态，不会因为两个入口都收到同一次输入而切换两次。输入框打字时放行；菜单显示时鼠标绑定暂停，保留正常点击控件。
+
+这是本地动作系统的输入处理，不是网络防火墙：不能拦截其他脚本直接监听 UserInputService、IsKeyDown 轮询或自行发送的 RemoteEvent / RemoteFunction，不能保证服务器永远收不到相关消息。ContextActionService 不可用时保留 UI 快捷键，并可通过 GetInputRoutingState 查询实际状态。
+
 拖动后进入自由摆放。底部“排布”恢复自动布局，“恢复”找回隐藏分类，“—”隐藏工作台，底部 × 完全卸载。**默认 RightShift 显示/隐藏**，隐藏后不留任何“ClickGUI / 打开”按钮，再按 RightShift 恢复。文本输入时忽略快捷键。完全卸载后需要重新运行脚本。
 
 UI 示例中 Render → ClickGUI 默认展开，可切换水影蓝 / 紫罗兰 / 石墨 / 雾白，调节不透明度、列数和间距。UI 示例的模块只展示界面状态；真实可选视觉功能在 `visuals.lua` / `visuals-demo.lua` 中，其他业务功能由 Callback 接入。
@@ -127,7 +131,7 @@ python sync.py
 
 `sync.py` 重新构建示例后，把白名单内文件直接更新到同目录的 `ui存放/`，不创建 ZIP，不删除目标目录中额外的文件。可用 `--output PATH` 指定目录，用 `--check` 检查目录与源文件是否一致。测试需要 `luau` 和 `luau-compile` 在 PATH 中，或设置 `LUAU_DIR` 指向存放这两个程序的目录。Windows 使用对应 `.exe`。本地原工作区已有 Luau CLI 时会自动复用；发布文件不包含编译器。
 
-当前通过 214 项 UI 检查、100 项视觉接口/恢复检查及 7 项编译检查。新增检查覆盖按键捕获、取消/清除、Toggle/Hold/Always、失焦释放、隐藏时快捷键、HEX 颜色输入与动态下拉列表。原有视觉与清理检查继续通过。尚未在 Roblox 实机中验证。
+当前通过 235 项 UI 检查、100 项视觉接口/恢复检查及 7 项编译检查。新增检查覆盖高优先级 Sink、普通游戏动作放行、双入口去重、录入与改绑释放、Hold 取消、单键放行、失败恢复和卸载清理。原有视觉与清理检查继续通过。尚未在 Roblox 实机中验证。
 
 `checks/scene.json` 导出模拟器中实际创建的原生 GUI 属性；`python checks/preview.py` 使用 Pillow 与 Windows 字体生成预览，字体为近似替代，背景为示意网格。重新运行测试后可以重新生成 scene.json，发布目录不包含该中间文件。
 

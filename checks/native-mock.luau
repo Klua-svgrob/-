@@ -182,3 +182,23 @@ local game={GetService=function(_,name) assert(services[name],name); return serv
 local environment={}
 local function getgenv() return environment end
 local function gethui() return hui end
+local contextActions={Actions={}}
+function contextActions:BindActionAtPriority(name,callback,touch,priority,...)
+ self.Actions[name]={Callback=callback,Priority=priority,Inputs={...}}
+end
+function contextActions:UnbindAction(name) self.Actions[name]=nil end
+function contextActions:Fire(state,input)
+ local actions={}
+ for name,action in pairs(self.Actions) do
+  for _,value in ipairs(action.Inputs) do
+   if value==input.KeyCode or value==input.UserInputType then actions[#actions+1]={Name=name,Action=action}; break end
+  end
+ end
+ table.sort(actions,function(a,b) return a.Action.Priority>b.Action.Priority end)
+ for _,entry in ipairs(actions) do
+  local result=entry.Action.Callback(entry.Name,state,input)
+  if result==Enum.ContextActionResult.Sink then return result end
+ end
+ return Enum.ContextActionResult.Pass
+end
+services.ContextActionService=contextActions
