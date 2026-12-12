@@ -6,7 +6,7 @@ local render=ui:CreatePanel({Id="render",Title="Render"})
 
 -- Delete or skip this block to use only the UI.
 local Visuals=loadstring(game:HttpGet(BASE.."visuals.lua"))()
-local visuals=Visuals:Attach(ui) -- all thirteen features start disabled
+local visuals=Visuals:Attach(ui) -- all fifteen features start disabled
 visuals:CreateControls(render) -- creates toggles; does not enable any feature
 
 -- Choose features in Render, or explicitly enable them in your script:
@@ -17,6 +17,11 @@ visuals:CreateControls(render) -- creates toggles; does not enable any feature
 -- visuals:SetEnabled("TargetHUD",true)
 -- visuals:SetEnabled("Notifications",true)
 -- visuals:Notify("Ready","Your text")
+-- visuals:SetEnabled("Breadcrumbs",true)
+-- visuals:Configure("Breadcrumbs",{Lifetime=5,Width=0.18,MaxLength=100})
+-- visuals:SetViewTarget(otherPlayer) -- separate from the TargetHUD target
+-- visuals:SetEnabled("RemoteView",true)
+-- visuals:CycleViewTarget(1) -- or choose the next player from RemoteView settings
 -- visuals:Destroy() -- visuals only; UI remains usable
 
 ui:Finish()

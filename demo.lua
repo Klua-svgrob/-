@@ -1,8 +1,8 @@
 -- FLOAT · 水影风格 ClickGUI · 多悬浮窗瀑布布局 · 原生 Luau
 local Library = (function()
--- FLOAT 1.2 · native Roblox / Luau ClickGUI, inspired by LiquidBounce.
+-- FLOAT 1.4 · native Roblox / Luau ClickGUI, inspired by LiquidBounce.
 -- No dependencies, HTTP requests, hooks or external assets.
-local Library = {Version = "1.2.0"}
+local Library = {Version = "1.4.0"}
 local Players = game:GetService("Players")
 local Input = game:GetService("UserInputService")
 local Run = game:GetService("RunService")
@@ -187,7 +187,6 @@ function UI:_measure()
     self.Toolbar.Size = UDim2.fromOffset(math.min(620,width-24),38)
     self.Hint.Position=UDim2.fromOffset(14,height-72)
     self.Hint.Size=UDim2.new(1,-28,0,16)
-    self.Launcher.Position = UDim2.fromOffset(16,top)
     local available = math.max(140,width-40)
     local columns = math.min(self.Columns,math.max(1,math.floor((available+self.Gap)/(190+self.Gap))))
     self.ActualColumns = columns
@@ -258,6 +257,111 @@ function UI:_releaseText(panel)
         if item.Object==focused and (not panel or item.Panel==panel or item.Panel.RootPanel==panel) then focused:ReleaseFocus(); break end
     end
 end
+local function inputKey(input)
+    if input.UserInputType==Enum.UserInputType.Keyboard then return input.KeyCode.Name end
+    for _,name in ipairs({"MouseButton1","MouseButton2","MouseButton3"}) do if input.UserInputType==Enum.UserInputType[name] then return name end end
+end
+local function validKey(value)
+    if typeof(value)=="EnumItem" then value=value.Name end
+    if value==nil or value=="" or value=="None" then return "None" end
+    assert(type(value)=="string","Key must be an Enum.KeyCode or key name")
+    if value=="MouseButton1" or value=="MouseButton2" or value=="MouseButton3" then return value end
+    local ok,key=pcall(function() return Enum.KeyCode[value] end)
+    assert(ok and key and value~="Unknown","Unknown key: "..value)
+    return value
+end
+function UI:_releaseKeys()
+    self.KeysDown={}
+    for _,binding in ipairs(self.Keybinds) do binding:_release() end
+end
+function UI:_cancelCapture()
+    local capture=self.KeyCapture
+    if not capture then return end
+    self.KeyCapture=nil
+    if Environment.__FloatKeyCapture==capture then Environment.__FloatKeyCapture=nil end
+    capture:_render()
+end
+function UI:_keyInput(input,processed)
+    local key=inputKey(input)
+    if not key then return false end
+    if self.KeyCapture then
+        local binding=self.KeyCapture
+        Environment.__FloatConsumedInput=input
+        if key=="Escape" then self:_cancelCapture()
+        elseif key=="Backspace" or key=="Delete" then binding:Set("None")
+        elseif key~=self.ToggleKey.Name or binding.AllowMenuKey then binding:Set(key) end
+        return true
+    end
+    if processed or Input:GetFocusedTextBox() or self.KeysDown[key] then return false end
+    self.KeysDown[key]=true
+    local consumed=false
+    for _,binding in ipairs(self.Keybinds) do
+        if binding.Value==key and binding.Mode~="Always" and not binding.Passive then
+            consumed=true
+            if binding.Mode=="Hold" then
+                binding.Held=true; binding.BeforeHold=binding.Target and binding.Target.Value or false
+                binding:_activate(true)
+            else binding:_activate(not binding:GetState()) end
+        end
+    end
+    if consumed then Environment.__FloatConsumedInput=input end
+    return consumed
+end
+function Panel:AddKeybind(options)
+    options=options or {}
+    local ui,item=self.UI,self:_item(28)
+    local label=ui:_text(item.Frame,options.Text or "Bind",11); label.Size=UDim2.new(1,-118,1,0)
+    local keyButton=ui:_button(item.Frame,""); keyButton.Position=UDim2.new(1,-118,0,2); keyButton.Size=UDim2.fromOffset(64,24)
+    local modeButton=ui:_button(item.Frame,""); modeButton.Position=UDim2.new(1,-50,0,2); modeButton.Size=UDim2.fromOffset(50,24)
+    local binding={UI=ui,Target=options.Target,Value=validKey(options.Default),Mode="Toggle",Held=false,Active=false,
+        Object=keyButton,ModeButton=modeButton,AllowMenuKey=options.AllowMenuKey==true,Passive=options.Passive==true}
+    function binding:_render()
+        keyButton.Text=ui.KeyCapture==self and "…" or self.Value
+        modeButton.Text=self.Mode
+    end
+    function binding:GetValue() return self.Value end
+    function binding:GetMode() return self.Mode end
+    function binding:GetState()
+        if self.Mode=="Always" then return true end
+        if self.Mode=="Hold" then return self.Held end
+        if self.Target then return self.Target.Value end
+        return self.Active
+    end
+    function binding:_activate(value)
+        self.Active=value==true
+        if self.Target then self.Target:Set(self.Active) end
+        ui:_call(options.OnState,self.Active)
+    end
+    function binding:_release()
+        if not self.Held then return end
+        self.Held=false
+        self:_activate(self.BeforeHold==true)
+    end
+    function binding:Set(value,silent)
+        value=validKey(value)
+        assert(value=="None" or value~=ui.ToggleKey.Name or self.AllowMenuKey,"Menu key is reserved")
+        self:_release(); self.Value=value; ui:_cancelCapture(); self:_render()
+        if not silent then ui:_call(options.Callback,self.Value,self.Mode) end
+    end
+    binding.SetValue=binding.Set
+    function binding:SetMode(mode,silent)
+        assert(mode=="Toggle" or mode=="Hold" or mode=="Always","Unknown keybind mode")
+        self:_release(); self.Mode=mode; self:_render()
+        if mode=="Always" and self.Target then self:_activate(true) end
+        if not silent then ui:_call(options.Callback,self.Value,self.Mode) end
+    end
+    function binding:BeginCapture()
+        ui:_cancelCapture(); ui.KeyCapture=self; Environment.__FloatKeyCapture=self; self:_render()
+    end
+    binding:SetMode(options.Mode or "Toggle",true)
+    binding:_render(); ui.Keybinds[#ui.Keybinds+1]=binding
+    ui:_connect(keyButton.Activated,function() binding:BeginCapture() end)
+    local function cycle()
+        local modes={"Toggle","Hold","Always"}; binding:SetMode(modes[table.find(modes,binding.Mode)%3+1])
+    end
+    ui:_connect(modeButton.Activated,cycle); ui:_connect(keyButton.MouseButton2Click,cycle)
+    self:_changed(); return binding
+end
 function UI:_mouse(enabled)
     if enabled and not self.MouseSaved then
         self.MouseSaved = {Input.MouseBehavior,Input.MouseIconEnabled}
@@ -276,15 +380,17 @@ end
 function UI:SetVisible(visible)
     if not self.Alive then return end
     self.Visible = visible == true
-    self.Board.Visible, self.Toolbar.Visible, self.Launcher.Visible = self.Visible,self.Visible,not self.Visible
+    self.Board.Visible, self.Toolbar.Visible = self.Visible,self.Visible
     self.Hint.Visible=self.Visible and self.HintsEnabled
     if not self.Visible then self:_stopInteraction(); self:_releaseText() end
+    if not self.Visible then self:_cancelCapture() end
     self:_mouse(self.Visible)
     self:_emit("VisibilityChanged",self.Visible)
 end
 function UI:Destroy(fromGui)
     if not self.Alive then return end
     self.Alive = false
+    self:_cancelCapture(); self:_releaseKeys()
     self:_emit("Destroying")
     self.Interaction = nil
     self:_releaseText()
@@ -305,6 +411,7 @@ function UI:_focus(panel)
 end
 function Panel:_resize()
     local y, width = 0,self.Width-PADDING*2
+    for index=#self.Items,1,-1 do if self.Items[index].Removed then table.remove(self.Items,index) end end
     for _, item in ipairs(self.Items) do
         if item.Measure then item.Height = item.Measure(width) end
         item.Frame.Position = UDim2.fromOffset(0,y)
@@ -322,6 +429,7 @@ end
 function Panel:_item(height)
     local item = {Height=height,Frame=create("Frame",{BackgroundTransparency=1},self.Body)}
     self.Items[#self.Items+1] = item
+    self.UI:_connect(item.Frame.Destroying,function() item.Removed=true; self:_changed() end)
     return item
 end
 function Panel:_changed()
@@ -446,11 +554,27 @@ function Panel:AddDropdown(options)
         local changed=value~=self.Value; self.Value=value; open(false)
         if changed and not silent then ui:_call(options.Callback,value) end
     end
-    for index,value in ipairs(values) do
-        local option=ui:_button(list,tostring(value)); option.BackgroundTransparency=1
-        option.Position=UDim2.fromOffset(6,(index-1)*25); option.Size=UDim2.new(1,-12,0,25)
-        ui:_connect(option.Activated,function() control:Set(value) end)
+    local optionConnections={}
+    local function rebuild()
+        for _,connection in ipairs(optionConnections) do connection:Disconnect() end
+        optionConnections={}
+        for _,child in ipairs(list:GetChildren()) do if child:IsA("GuiObject") then child:Destroy() end end
+        list.Size=UDim2.new(1,0,0,#values*25)
+        for index,value in ipairs(values) do
+            local option=ui:_button(list,tostring(value)); option.BackgroundTransparency=1
+            option.Position=UDim2.fromOffset(6,(index-1)*25); option.Size=UDim2.new(1,-12,0,25)
+            optionConnections[#optionConnections+1]=ui:_connect(option.Activated,function() control:Set(value) end)
+        end
     end
+    function control:SetValues(nextValues,silent)
+        assert(type(nextValues)=="table","Dropdown values must be a table")
+        values=table.clone(nextValues)
+        local before=self.Value
+        if not table.find(values,self.Value) then self.Value=values[1] end
+        rebuild(); open(false)
+        if before~=self.Value and not silent then ui:_call(options.Callback,self.Value) end
+    end
+    rebuild()
     ui:_connect(button.Activated,function() ui:_focus(self); open(not control.Open) end)
     control:Set(options.Default or values[1],true); return control
 end
@@ -472,6 +596,27 @@ function Panel:AddTextBox(options)
     end
     ui:_connect(box.FocusLost,function() control:Set(box.Text) end)
     self:_changed(); return control
+end
+function Panel:AddColorPicker(options)
+    local ui,item=self.UI,self:_item(49)
+    local label=ui:_text(item.Frame,options.Text or "Color",12); label.Size=UDim2.new(1,0,0,20)
+    local swatch=create("Frame",{Position=UDim2.fromOffset(0,24),Size=UDim2.fromOffset(26,23)},item.Frame); rounded(swatch,2)
+    local box=create("TextBox",{Position=UDim2.fromOffset(32,24),Size=UDim2.new(1,-32,0,23),ClearTextOnFocus=false,
+        Text="",Font=FONT,TextSize=12},item.Frame)
+    ui:_bind(box,"BackgroundColor3","Field"); ui:_bind(box,"TextColor3","Text"); rounded(box,2)
+    ui.TextBoxes[#ui.TextBoxes+1]={Object=box,Panel=self}
+    local control={Object=box,Value=options.Default or Color3.fromRGB(255,255,255)}
+    function control:Set(value,silent)
+        assert(typeof(value)=="Color3","ColorPicker expects Color3")
+        local changed=self.Value~=value; self.Value=value; swatch.BackgroundColor3=value
+        box.Text=string.format("#%02X%02X%02X",math.floor(value.R*255+0.5),math.floor(value.G*255+0.5),math.floor(value.B*255+0.5))
+        if changed and not silent then ui:_call(options.Callback,value) end
+    end
+    ui:_connect(box.FocusLost,function()
+        local hex=box.Text:match("^#?(%x%x%x%x%x%x)$")
+        if hex then control:Set(Color3.fromRGB(tonumber(hex:sub(1,2),16),tonumber(hex:sub(3,4),16),tonumber(hex:sub(5,6),16))) else control:Set(control.Value,true) end
+    end)
+    control:Set(control.Value,true); self:_changed(); return control
 end
 function Panel:AddModule(options)
     options=options or {}
@@ -500,6 +645,7 @@ function Panel:AddModule(options)
     end
     function settings:_resize()
         local y=0
+        for index=#self.Items,1,-1 do if self.Items[index].Removed then table.remove(self.Items,index) end end
         for _, child in ipairs(self.Items) do
             if child.Measure then child.Height=child.Measure(math.max(1,self.Width-18)) end
             child.Frame.Position=UDim2.fromOffset(0,y)
@@ -535,11 +681,19 @@ function Panel:AddModule(options)
         if not self.Expanded then ui:_releaseText(settings); ui:_stopInteraction() end
         render(); self.Parent:_changed()
     end
-    for _, method in ipairs({"AddToggle","AddSlider","AddDropdown","AddTextBox","AddButton","AddLabel","AddSection"}) do
+    for _, method in ipairs({"AddToggle","AddSlider","AddDropdown","AddTextBox","AddButton","AddLabel","AddSection","AddKeybind","AddColorPicker"}) do
         control[method]=function(_,...) return settings[method](settings,...) end
     end
     ui.Modules[#ui.Modules+1]=control
     ui.ModuleIds[id]=control
+    if options.Keybind~=false then
+        control.Keybind=settings:AddKeybind({Text="Bind",Default=type(options.Keybind)=="string" and options.Keybind or "None",Target=control})
+        function control:SetKeybind(value,mode)
+            self.Keybind:Set(value)
+            if mode then self.Keybind:SetMode(mode) end
+            return self
+        end
+    end
     ui.Renderers[#ui.Renderers+1]=render; render()
     ui:_connect(row.Activated,function() control:Set(not control.Value) end)
     ui:_connect(row.MouseButton2Click,function() control:SetExpanded(not control.Expanded) end)
@@ -586,7 +740,7 @@ function Library:Create(options)
     options=options or {}
     local old=Environment.__FloatingWaterfallUI
     if type(old)=="table" and type(old.Destroy)=="function" then old:Destroy() end
-    local self=setmetatable({Alive=true,Visible=true,Building=true,Version=Library.Version,Panels={},Modules={},ModuleIds={},Listeners={},Layers={},Connections={},Bindings={},Renderers={},TextBoxes={},
+    local self=setmetatable({Alive=true,Visible=true,Building=true,Version=Library.Version,Panels={},Modules={},ModuleIds={},Listeners={},Layers={},Connections={},Bindings={},Renderers={},TextBoxes={},Keybinds={},KeysDown={},
         Columns=math.clamp(math.floor(finite(options.Columns,6)),1,8),Gap=math.clamp(finite(options.Gap,14),8,36),
         Theme=Themes[options.Theme] or Themes["水影蓝"],ThemeName=Themes[options.Theme] and options.Theme or "水影蓝",
         Transparency=0.12,AutoLayout=true,Front=20,HintsEnabled=true,MouseBinding="FLOAT_Waterfall_Mouse",
@@ -608,14 +762,12 @@ function Library:Create(options)
     local hide=self:_button(self.Toolbar,"—"); hide.Position=UDim2.new(1,-74,0,6); hide.Size=UDim2.fromOffset(28,26)
     local close=self:_button(self.Toolbar,"×"); close.Position=UDim2.new(1,-42,0,6); close.Size=UDim2.fromOffset(28,26)
     self.Hint=self:_text(self.ScreenGui,self.DefaultHint,11); self.Hint.ZIndex=10000; self:_bind(self.Hint,"TextColor3","Muted")
-    self.Launcher=self:_button(self.ScreenGui,"ClickGUI  /  打开"); self.Launcher.Name="RestoreWorkspace"
-    self.Launcher.Size=UDim2.fromOffset(142,38); self.Launcher.Visible=false; self.Launcher.ZIndex=10000; self:_outline(self.Launcher)
     self:_connect(arrange.Activated,function() self:Reflow(true) end)
     self:_connect(restore.Activated,function() self:RestoreAll() end)
     self:_connect(hide.Activated,function() self:SetVisible(false) end)
     self:_connect(close.Activated,function() self:Destroy() end)
-    self:_connect(self.Launcher.Activated,function() self:SetVisible(true) end)
     self:_connect(Input.InputBegan,function(input,processed)
+        if self:_keyInput(input,processed) then return end
         if not processed and not Input:GetFocusedTextBox() and input.KeyCode==self.ToggleKey then self:SetVisible(not self.Visible) end
     end)
     self:_connect(Input.InputChanged,function(input)
@@ -634,10 +786,12 @@ function Library:Create(options)
         end
     end)
     self:_connect(Input.InputEnded,function(input)
+        local key=inputKey(input)
+        if key then self.KeysDown[key]=nil; for _,binding in ipairs(self.Keybinds) do if binding.Value==key then binding:_release() end end end
         local action=self.Interaction
         if action and (action.Input==input or action.Input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType==Enum.UserInputType.MouseButton1) then self:_stopInteraction() end
     end)
-    self:_connect(Input.WindowFocusReleased,function() self:_stopInteraction() end)
+    self:_connect(Input.WindowFocusReleased,function() self:_stopInteraction(); self:_releaseKeys(); self:_cancelCapture() end)
     local function cameraChanged()
         if self.CameraConnection then self.CameraConnection:Disconnect() end
         local camera=Workspace.CurrentCamera

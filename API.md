@@ -1,4 +1,4 @@
-# FLOAT API 1.2.0
+# FLOAT API 1.4.0
 
 `ui.lua` 和 `visuals.lua` 都直接返回库，不依赖文件系统、别的 UI 库或模块加载器。可用 GitHub Raw + loadstring 加载；Studio 中可放进 ModuleScript 后 require。普通 LocalScript 没有执行器的 loadstring / HttpGet 权限，使用 ModuleScript 接入。
 
@@ -32,6 +32,8 @@ ui:Finish() -- 初始化结束，进行第一次完整排布
 ```
 
 `Id` 可以省略，此时会生成本次会话的 ID。需要稳定引用时显式提供。
+
+默认 `RightShift` 控制显示/隐藏；隐藏后不创建恢复按钮或其他可见 UI 控件，再按同一个快捷键即可恢复。可通过 ToggleKey 覆盖默认键。输入文本时不响应快捷键；Destroy 是完全卸载，需要重跑脚本。
 
 | 接口 | 作用 |
 |---|---|
@@ -100,13 +102,36 @@ label:Set("Updated")
 
 初始值不调用 Callback。输入框在失去焦点时提交修改。业务 Callback 经保护调度，报错输出到 warn，不会让 UI 整体停止。UI 卸载后的未开始回调不再执行；接入者启动的长期任务仍应自行清理。
 
+### 模块快捷键
+
+每个普通模块自动在右键设置中添加 Bind 行。创建模块时传 `Keybind=false` 可以省略；传 `Keybind="K"` 可以指定初始键。菜单键默认 RightShift，不能绑定为普通模块键。
+
+```lua
+feature:SetKeybind("K", "Toggle")
+feature.Keybind:BeginCapture()
+feature.Keybind:Set("MouseButton2")
+feature.Keybind:SetMode("Hold")
+print(feature.Keybind:GetValue(), feature.Keybind:GetMode(), feature.Keybind:GetState())
+feature.Keybind:Set("None")
+```
+
+Toggle 每次物理按下切换一次，忽略重复按下事件。Hold 按住期间启用，松开、失焦、重新绑定时恢复按下前的模块状态。Always 不依赖按键，设定时启用模块。Esc 取消录入，Backspace / Delete 清空绑定。录入期间不触发菜单或已绑定模块。隐藏菜单仍可使用模块热键；文本输入时不触发。
+
+分类或模块也可直接 `:AddKeybind({Text="Action", Default="LeftAlt", Mode="Hold", OnState=function(active) end, Callback=function(key,mode) end})` 创建独立绑定。OnState 处理按键状态，Callback 只处理键位/模式变更；`Target=module` 可驱动某个模块。`Passive=true` 只负责录入与显示，不接管触发行为。
+
+### 颜色和动态选项
+
+`panel:AddColorPicker({Text="Color", Default=Color3.fromRGB(80,140,230), Callback=function(color) end})` 创建色块和 HEX 输入，支持 `:Set(Color3, silent)`。输入六位 HEX（可带 #）并失焦提交，格式错误时恢复原值。模块内也支持相同接口。
+
+下拉框控制对象新增 `:SetValues(values, silent)`，用于皮肤/武器等动态目录。旧值仍在新列表时保留，否则选择首项。删除动态行时会同时回收其布局空间。
+
 ## 单独选择视觉模块
 
 只加载 `ui.lua` 不包含任何视觉扩展，也不会隐式下载它。`visuals.lua` 加载时只返回库；调用 Attach 后默认所有功能关闭，不创建 HUD、修改 Lighting / FOV 或注册帧更新。
 
 ```lua
 local visuals = Visuals:Attach(ui) -- 没有副作用的默认接入
-local controls = visuals:CreateControls(renderCategory) -- 可选，生成十三个关闭的开关
+local controls = visuals:CreateControls(renderCategory) -- 可选，生成十五个关闭的开关
 
 visuals:SetEnabled("Watermark", true)
 visuals:Configure("Watermark", {Label="My client"})
@@ -135,6 +160,10 @@ local visuals = Visuals:Attach(ui, {
 | `visuals:GetState()` | 返回 Enabled、Options 和 LastError 快照 |
 | `visuals:CreateControls(category, options?)` | 可选的现成 Render 菜单 |
 | `visuals:SetTarget(player / model / part / nil)` | 由接入者指定 TargetHUD 目标 |
+| `visuals:SetViewTarget(player / model / part / nil)` | 单独指定 RemoteView 观察目标；nil 恢复本机视角 |
+| `visuals:GetViewTarget()` | 查询当前选择的观察目标 |
+| `visuals:CycleViewTarget(1 / -1)` | 在当前存活玩家间切换下一个 / 上一个，返回选中玩家；没有候选时返回 nil |
+| `visuals:ClearBreadcrumbs()` | 立即清空已显示的移动轨迹，不关闭功能 |
 | `visuals:Notify(title, body, options?)` | 仅当 Notifications 开启时显示通知，返回是否接受 |
 | `visuals:Destroy()` | 仅卸载视觉扩展，保留 ClickGUI |
 
@@ -156,13 +185,15 @@ Destroy 后原 Render 菜单行仍存在，回调不再执行。需要重新创�
 | NameTags | 名称、血量与摄像机距离 | ShowDistance=true, ShowHealth=true |
 | Tracers | 从屏幕底部/中心/光标连到角色 | Origin="Bottom" / "Center" / "Mouse" |
 | Chams | Roblox 原生 Highlight | ThroughWalls=false, FillTransparency=0.7 |
+| Breadcrumbs | 自身移动轨迹，原生 Trail + 两个 Attachment | Lifetime=5, Width=0.18, Offset=-2.5, MaxLength=100, Transparency=0.15 |
+| RemoteView | CameraSubject 切换观察指定玩家/角色/部件 | 无自动选人；使用 SetViewTarget 或菜单的上一个/下一个选择 |
 | Fullbright | 明亮环境与关闭阴影 | Brightness=3 |
 | Ambience | 环境光、时间和雾 | ClockTime=14, Ambient, OutdoorAmbient, FogEnd=100000 |
 | FOV | 当前相机视野 | Value=90，允许 30–120 |
 
 ESP / NameTags / Tracers / Chams 均支持 `MaxDistance=1000` 和 `EnemiesOnly=true`。距离单位为 Roblox studs，不换算 Minecraft 方块或米。旁观/未设队伍玩家按实际 Team 和 Neutral 判断，LocalPlayer 自身始终排除。
 
-Crosshair / ESP / Tracers / Chams 支持 `Color=Color3` 和 `UseTheme=true`。Configure 单独传 Color 时会自动切换为固定颜色；传 `{UseTheme=true}` 恢复跟随 UI 强调色。Chams 默认遮挡模式，需要显式设置 ThroughWalls=true 才切到 AlwaysOnTop。
+Crosshair / ESP / Tracers / Chams / Breadcrumbs 支持 `Color=Color3` 和 `UseTheme=true`。Configure 单独传 Color 时会自动切换为固定颜色；传 `{UseTheme=true}` 恢复跟随 UI 强调色。Chams 默认遮挡模式，需要显式设置 ThroughWalls=true 才切到 AlwaysOnTop。
 
 ```lua
 visuals:Configure("ESP", {Style="Corner", MaxDistance=500, EnemiesOnly=true})
@@ -174,6 +205,38 @@ visuals:SetEnabled("TargetHUD", true)
 visuals:SetEnabled("Notifications", true)
 visuals:Notify("Loaded", "My modules are ready", {Duration=3})
 ```
+
+### Breadcrumbs
+
+```lua
+visuals:Configure("Breadcrumbs", {
+    Lifetime=5,       -- 0.1–20 秒
+    Width=0.18,       -- 0.02–2 studs
+    Offset=-2.5,      -- 相对 HumanoidRootPart 的垂直偏移，-10–10
+    MaxLength=100,   -- 1–1000 studs
+    Transparency=0.15,
+    UseTheme=true,
+})
+visuals:SetEnabled("Breadcrumbs", true)
+visuals:ClearBreadcrumbs()
+```
+
+原生 Trail 由引擎保留历史与渐隐，Lua 只检查当前角色和配置。死亡、重生、根部件或所属轨迹实例被移除时清理/重建自己的实例。关闭和卸载时移除 Trail 与两个 Attachment，不改变角色已有的轨迹或属性。
+
+### RemoteView
+
+```lua
+visuals:SetViewTarget(otherPlayer) -- 选择目标不会自动启用功能
+visuals:SetEnabled("RemoteView", true)
+visuals:CycleViewTarget(1)        -- 下一个存活玩家，按 Name 排序
+visuals:CycleViewTarget(-1)       -- 上一个
+visuals:SetViewTarget(nil)       -- 回本机视角，功能可保持开启等待新目标
+visuals:SetEnabled("RemoteView", false)
+```
+
+RemoteView 与 TargetHUD 使用不同的目标接口。菜单提供 Next player / Previous player / Local view，目标也可由脚本直接提供。功能只切换 CameraSubject 与 CameraType，不移动角色，不调用远程，也不代表读取其他玩家屏幕。
+
+选中玩家死亡、角色暂时未复制或目标离开时恢复本机视角；同一玩家重生后可继续观察，玩家离开则清空选择。保存并恢复游戏最新的相机基线，处理本机重生及 CurrentCamera 更换；与 FOV 独立开关，关闭观察不会撤销仍启用的 FOV。StreamingEnabled 下远处目标未复制时可能暂不可观察。
 
 仅绘制当前客户端可访问的角色，处理角色消失、重生、离开、距离过滤和相机更换。不猜测游戏对象协议。ESP 等屏幕图形用原生 GuiObject，Chams 用原生 Highlight，不依赖 Drawing / getgc / hook。
 

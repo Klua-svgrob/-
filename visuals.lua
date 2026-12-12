@@ -1,5 +1,5 @@
--- FLOAT Visuals 1.2.0. Optional client visuals; importing this file changes nothing.
-local Visuals={Version="1.2.0"}
+-- FLOAT Visuals 1.3.0. Optional client visuals; importing this file changes nothing.
+local Visuals={Version="1.3.0"}
 local Run=game:GetService("RunService")
 local Players=game:GetService("Players")
 local Workspace=game:GetService("Workspace")
@@ -7,7 +7,7 @@ local Lighting=game:GetService("Lighting")
 local Input=game:GetService("UserInputService")
 local TextService=game:GetService("TextService")
 local FONT=Enum.Font.SourceSans
-local ORDER={"Watermark","ArrayList","Notifications","TargetHUD","Keystrokes","Crosshair","ESP","NameTags","Tracers","Chams","Fullbright","Ambience","FOV"}
+local ORDER={"Watermark","ArrayList","Notifications","TargetHUD","Keystrokes","Crosshair","ESP","NameTags","Tracers","Chams","Breadcrumbs","RemoteView","Fullbright","Ambience","FOV"}
 local DEFAULTS={
     Watermark={Label="FLOAT",Position=UDim2.fromOffset(16,70)},
     ArrayList={MaxRows=24,Position=UDim2.new(1,-16,0,70)},
@@ -19,12 +19,15 @@ local DEFAULTS={
     NameTags={ShowDistance=true,ShowHealth=true,MaxDistance=1000,EnemiesOnly=true},
     Tracers={Origin="Bottom",MaxDistance=1000,EnemiesOnly=true,UseTheme=true,Color=Color3.fromRGB(69,139,246)},
     Chams={ThroughWalls=false,FillTransparency=0.7,MaxDistance=1000,EnemiesOnly=true,UseTheme=true,Color=Color3.fromRGB(69,139,246)},
+    Breadcrumbs={Lifetime=5,Width=0.18,Offset=-2.5,MaxLength=100,Transparency=0.15,UseTheme=true,Color=Color3.fromRGB(69,139,246)},
+    RemoteView={},
     Fullbright={Brightness=3},
     Ambience={ClockTime=14,Ambient=Color3.fromRGB(145,155,180),OutdoorAmbient=Color3.fromRGB(160,170,195),FogEnd=100000},
     FOV={Value=90},
 }
 local BOUNDS={MaxRows={1,32},Duration={0.5,10},Size={1,30},Gap={0,30},Thickness={1,5},MaxDistance={10,10000},
-    FillTransparency={0,1},Brightness={0,10},ClockTime={0,24},FogEnd={1,1000000},Value={30,120}}
+    FillTransparency={0,1},Brightness={0,10},ClockTime={0,24},FogEnd={1,1000000},Value={30,120},
+    Lifetime={0.1,20},Width={0.02,2},Offset={-10,10},MaxLength={1,1000},Transparency={0,1}}
 local attached=setmetatable({},{__mode="k"})
 local Controller={}; Controller.__index=Controller
 local function finite(value) return type(value)=="number" and value==value and math.abs(value)<math.huge end
@@ -271,9 +274,136 @@ function Controller:_refreshFOV()
         end
         self.CameraRecord.Applied=self.Options.FOV.Value; camera.FieldOfView=self.Options.FOV.Value
     end
-    if self.Enabled.FOV and not self.CameraConnection then
-        self.CameraConnection=Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() self:_refreshFOV() end)
-    elseif not self.Enabled.FOV and self.CameraConnection then self.CameraConnection:Disconnect(); self.CameraConnection=nil end
+    if (self.Enabled.FOV or self.Enabled.RemoteView) and not self.CameraConnection then
+        self.CameraConnection=Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() self:_refreshFOV(); self:_refreshView() end)
+    elseif not self.Enabled.FOV and not self.Enabled.RemoteView and self.CameraConnection then self.CameraConnection:Disconnect(); self.CameraConnection=nil end
+end
+function Controller:_clearBreadcrumbs()
+    local record=self.BreadcrumbRecord
+    self.BreadcrumbRecord=nil
+    if record then destroy(record.Trail); destroy(record.Left); destroy(record.Right) end
+end
+function Controller:ClearBreadcrumbs()
+    assert(self.Alive,"Visual controller has been destroyed")
+    if self.BreadcrumbRecord and self.BreadcrumbRecord.Trail then self.BreadcrumbRecord.Trail:Clear() end
+    return self
+end
+function Controller:_refreshBreadcrumbs()
+    local player=Players.LocalPlayer
+    local character=player and player.Character
+    local root=character and character.Parent and character:FindFirstChild("HumanoidRootPart")
+    local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+    if humanoid and humanoid.Health<=0 then root=nil end
+    if not self.Enabled.Breadcrumbs or not root then self:_clearBreadcrumbs(); return end
+    if self.BreadcrumbRecord and self.BreadcrumbRecord.Root~=root then self:_clearBreadcrumbs() end
+    if self.BreadcrumbRecord and self.BreadcrumbRecord.Trail and
+        (self.BreadcrumbRecord.Trail.Parent~=root or self.BreadcrumbRecord.Left.Parent~=root or self.BreadcrumbRecord.Right.Parent~=root) then self:_clearBreadcrumbs() end
+    local record=self.BreadcrumbRecord
+    if not record then
+        record={Root=root,Pending=true}; self.BreadcrumbRecord=record
+        self:_dispatch(function()
+            if not self.Enabled.Breadcrumbs or self.BreadcrumbRecord~=record or not root.Parent then return end
+            local ok,reason=pcall(function()
+                record.Left=make("Attachment",{Name="FLOAT_TrailLeft"},root)
+                record.Right=make("Attachment",{Name="FLOAT_TrailRight"},root)
+                record.Trail=make("Trail",{Name="FLOAT_Breadcrumbs",Attachment0=record.Left,Attachment1=record.Right,
+                    FaceCamera=true,LightEmission=0.8,MinLength=0.05,Enabled=false},root)
+                record.Pending=false
+                self:_refreshBreadcrumbs()
+            end)
+            if not ok then self.LastError=tostring(reason); if self.BreadcrumbRecord==record then self:_clearBreadcrumbs() end end
+        end)
+        return
+    end
+    if not record.Trail then return end
+    local options=self.Options.Breadcrumbs
+    local color=self:_color("Breadcrumbs")
+    if record.Options~=options or record.Color~=color then
+        record.Left.Position=Vector3.new(-options.Width/2,options.Offset,0)
+        record.Right.Position=Vector3.new(options.Width/2,options.Offset,0)
+        record.Trail.Lifetime=options.Lifetime; record.Trail.MaxLength=options.MaxLength
+        record.Trail.Color=ColorSequence.new(color)
+        record.Trail.Transparency=NumberSequence.new(options.Transparency,1)
+        record.Trail.WidthScale=NumberSequence.new(1,0)
+        record.Trail.Enabled=true; record.Options=options; record.Color=color
+    end
+end
+local function subjectAlive(subject)
+    return typeof(subject)=="Instance" and subject.Parent~=nil
+end
+function Controller:_restoreView()
+    local record=self.ViewRecord
+    if not record then return end
+    self.ViewRecord=nil
+    for _,connection in ipairs(record.Connections) do connection:Disconnect() end
+    for _,key in ipairs({"CameraType","CameraSubject"}) do
+        if record.Camera[key]==record.Applied[key] then
+            local value=record.Restore[key]
+            if key=="CameraSubject" and not subjectAlive(value) then
+                local player=Players.LocalPlayer
+                value=player and player.Character and (player.Character:FindFirstChildOfClass("Humanoid") or player.Character:FindFirstChild("HumanoidRootPart"))
+            end
+            pcall(function() record.Camera[key]=value end)
+        end
+    end
+end
+function Controller:_refreshView()
+    local camera=Workspace.CurrentCamera
+    if self.ViewTarget and self.ViewTarget:IsA("Player") and not table.find(Players:GetPlayers(),self.ViewTarget) then
+        self.ViewTarget=nil
+        if self.ViewLabel then self.ViewLabel:Set("No view target") end
+    end
+    local model,_,humanoid,root=targetData(self.ViewTarget)
+    local subject=model and (humanoid or root)
+    if self.ViewTarget and self.ViewTarget:IsA("BasePart") then subject=self.ViewTarget end
+    if humanoid and humanoid.Health<=0 then subject=nil end
+    if not subjectAlive(subject) then subject=nil end
+    if self.ViewRecord and (not self.Enabled.RemoteView or not camera or not subject or self.ViewRecord.Camera~=camera) then self:_restoreView() end
+    if self.Enabled.RemoteView and camera and subject then
+        local record=self.ViewRecord
+        if not record then
+            record={Camera=camera,Restore={CameraType=camera.CameraType,CameraSubject=camera.CameraSubject},
+                Applied={},Connections={},Applying=false}
+            self.ViewRecord=record
+            for _,key in ipairs({"CameraType","CameraSubject"}) do
+                record.Connections[#record.Connections+1]=camera:GetPropertyChangedSignal(key):Connect(function()
+                    if not self.Alive or self.ViewRecord~=record or record.Applying then return end
+                    if camera[key]~=record.Applied[key] then
+                        record.Restore[key]=camera[key]; record.Applying=true
+                        pcall(function() camera[key]=record.Applied[key] end)
+                        record.Applying=false
+                    end
+                end)
+            end
+        end
+        record.Applied.CameraSubject=subject; record.Applied.CameraType=Enum.CameraType.Custom
+        record.Applying=true
+        pcall(function() camera.CameraType=record.Applied.CameraType; camera.CameraSubject=subject end)
+        record.Applying=false
+    end
+end
+function Controller:SetViewTarget(target)
+    assert(self.Alive,"Visual controller has been destroyed")
+    assert(target==nil or typeof(target)=="Instance" and (target:IsA("Player") or target:IsA("Model") or target:IsA("BasePart")),"View target must be a Player, Model, BasePart or nil")
+    self.ViewTarget=target
+    if self.ViewLabel then self.ViewLabel:Set(target and (target:IsA("Player") and target.DisplayName or target.Name) or "No view target") end
+    self:_refreshView()
+    return self
+end
+function Controller:GetViewTarget() return self.ViewTarget end
+function Controller:CycleViewTarget(direction)
+    assert(self.Alive and (direction==nil or direction==1 or direction==-1),"Direction must be 1 or -1")
+    local candidates={}
+    for _,player in ipairs(Players:GetPlayers()) do
+        local model,_,humanoid,root=targetData(player)
+        if player~=Players.LocalPlayer and model and (humanoid or root) and (not humanoid or humanoid.Health>0) then candidates[#candidates+1]=player end
+    end
+    table.sort(candidates,function(a,b) return a.Name<b.Name end)
+    if #candidates==0 then self:SetViewTarget(nil); return nil end
+    local index=table.find(candidates,self.ViewTarget)
+    index=index and (index-1+(direction or 1))%#candidates+1 or (direction==-1 and #candidates or 1)
+    self:SetViewTarget(candidates[index])
+    return candidates[index]
 end
 function Controller:_allowed(player,name,distance)
     if not self.Enabled[name] then return false end
@@ -407,7 +537,7 @@ function Controller:_drawEntities()
 end
 function Controller:_needsLoop()
     return self.Enabled.Watermark or self.Enabled.ArrayList or self.Enabled.TargetHUD or self.Enabled.Keystrokes or self.Enabled.Crosshair
-        or self:_hasEntities() or self.Enabled.Notifications and #self.Notices>0
+        or self.Enabled.Breadcrumbs or self.Enabled.RemoteView or self:_hasEntities() or self.Enabled.Notifications and #self.Notices>0
 end
 function Controller:_loop()
     if self:_needsLoop() and not self.RenderConnection then
@@ -428,7 +558,12 @@ function Controller:_step(delta)
     if self.HUDTimer>=0.05 then self.HUDTimer=0; self:_drawHUD() end
     if self:_hasEntities() then
         if self.RosterTimer>=0.5 then self.RosterTimer=0; self:_reconcile() end
-        if self.EntityTimer>=0.05 then self.EntityTimer=0; self:_drawEntities() end
+    end
+    if self.EntityTimer>=0.05 then
+        self.EntityTimer=0
+        if self:_hasEntities() then self:_drawEntities() end
+        if self.Enabled.Breadcrumbs then self:_refreshBreadcrumbs() end
+        if self.Enabled.RemoteView then self:_refreshView() end
     end
     self:_loop()
 end
@@ -452,7 +587,7 @@ function Controller:_input(enabled)
     end
 end
 function Controller:_sync()
-    self:_ensureRoot(); self:_refreshLighting(); self:_refreshFOV(); self:_input(self.Enabled.Keystrokes)
+    self:_ensureRoot(); self:_refreshLighting(); self:_refreshFOV(); self:_refreshView(); self:_refreshBreadcrumbs(); self:_input(self.Enabled.Keystrokes)
     if not self:_hasEntities() then self:_clearEntities() else self:_reconcile() end
     if not self.Enabled.Chams then for _,record in pairs(self.Entities) do destroy(record.Highlight); record.Highlight=nil end end
     self.ListDirty=true; self:_drawHUD(); self:_loop()
@@ -509,12 +644,12 @@ function Controller:Destroy()
     if self.RenderConnection then self.RenderConnection:Disconnect(); self.RenderConnection=nil end
     self:_input(false)
     for _,name in ipairs(ORDER) do self.Enabled[name]=false; if self.UI.Alive and self.Controls[name] then self.Controls[name]:Set(false,true) end end
-    self:_refreshLighting(); self:_restoreCamera()
+    self:_refreshLighting(); self:_restoreCamera(); self:_restoreView(); self:_clearBreadcrumbs()
     if self.CameraConnection then self.CameraConnection:Disconnect(); self.CameraConnection=nil end
     self:_clearEntities()
     if self.Layer then self.UI:RemoveLayer(self.Layer); self.Layer=nil end
     if attached[self.UI]==self then attached[self.UI]=nil end
-    self.Notices={}; self.Connections={}; self.Target=nil
+    self.Notices={}; self.Connections={}; self.Target=nil; self.ViewTarget=nil
 end
 function Visuals:Attach(ui,options)
     assert(type(ui)=="table" and ui.Alive and type(ui.On)=="function" and type(ui.CreateLayer)=="function" and type(ui.Dispatch)=="function","FLOAT UI 1.2+ required")
@@ -535,7 +670,10 @@ function Visuals:Attach(ui,options)
     self.Connections={ui:On("Destroying",function() self:Destroy() end),ui:On("ModuleChanged",function(module,value)
         self.ListDirty=true
         if self.Enabled.Notifications then self:Notify(module.Name,value and "Enabled" or "Disabled") end
-    end),ui:On("ModuleRegistered",function() self.ListDirty=true end),ui:On("ThemeChanged",function(_,colors) self.Palette=colors; self.ListDirty=true; self:_drawHUD() end)}
+    end),ui:On("ModuleRegistered",function() self.ListDirty=true end),ui:On("ThemeChanged",function(_,colors)
+        self.Palette=colors; self.ListDirty=true; self:_drawHUD()
+        if self.Enabled.Breadcrumbs then self:_refreshBreadcrumbs() end
+    end)}
     attached[ui]=self
     for name,value in pairs(options.Enabled or {}) do if value then self:SetEnabled(name,true) end end
     return self
@@ -565,6 +703,15 @@ function Controller:CreateControls(panel,options)
         elseif name=="NameTags" then toggle(module,name,"ShowDistance"); toggle(module,name,"ShowHealth")
         elseif name=="Tracers" then module:AddDropdown({Text="Origin",Values={"Bottom","Center","Mouse"},Default=self.Options[name].Origin,Callback=function(value) if self.Alive then self:Configure(name,{Origin=value}) end end})
         elseif name=="Chams" then toggle(module,name,"ThroughWalls"); slider(module,name,"FillTransparency",0,1,0.05)
+        elseif name=="Breadcrumbs" then
+            slider(module,name,"Lifetime",0.1,20,0.1); slider(module,name,"Width",0.02,2,0.02)
+            slider(module,name,"MaxLength",1,1000); slider(module,name,"Transparency",0,1,0.05)
+            module:AddButton({Text="Clear trail",Callback=function() if self.Alive then self:ClearBreadcrumbs() end end})
+        elseif name=="RemoteView" then
+            self.ViewLabel=module:AddLabel("No view target")
+            module:AddButton({Text="Next player",Callback=function() if self.Alive then self:CycleViewTarget(1) end end})
+            module:AddButton({Text="Previous player",Callback=function() if self.Alive then self:CycleViewTarget(-1) end end})
+            module:AddButton({Text="Local view",Callback=function() if self.Alive then self:SetViewTarget(nil) end end})
         elseif name=="Fullbright" then slider(module,name,"Brightness",0,10,0.1)
         elseif name=="Ambience" then slider(module,name,"ClockTime",0,24,0.25)
         elseif name=="FOV" then slider(module,name,"Value",30,120) end

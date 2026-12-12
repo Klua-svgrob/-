@@ -1,8 +1,8 @@
 {
   "compile_checks": 7,
   "checks": [
-    "PASS: 194 layout, responsive sizing, mouse/touch input, controls, focus, fallback and cleanup checks",
-    "PASS: 67 visual opt-in, event API, native overlays, filtering, restoration and lifecycle checks"
+    "PASS: 214 layout, responsive sizing, mouse/touch input, controls, focus, fallback and cleanup checks",
+    "PASS: 100 visual opt-in, event API, native overlays, filtering, restoration and lifecycle checks"
   ],
   "live_roblox_test": false
 }

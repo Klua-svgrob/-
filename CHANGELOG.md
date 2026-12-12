@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.0
+
+- Added a Bind row to normal modules with key capture, clearing and Toggle/Hold/Always modes.
+- Added standalone keybind controls, hidden-menu hotkeys, repeat suppression and held-state cleanup.
+- Added HEX color controls, dynamic dropdown values and correct layout cleanup for removed rows.
+- Migrated A1/1.lua to the embedded FLOAT UI through a compatibility adapter, keeping gameplay outside the UI initializer unchanged.
+
+## 1.3.0
+
+- Added opt-in Breadcrumbs with a native fading Trail, configurable width/lifetime/length/color and explicit clearing.
+- Added RemoteView with a separate view-target API, next/previous player controls, target lifecycle handling and camera baseline restoration.
+- Kept RemoteView independent from TargetHUD and FOV, including camera replacement and combined-feature cleanup.
+- Removed the hidden-menu launcher; RightShift toggles ClickGUI without leaving an open button.
+- Updated API examples, fifteen-feature controls, tests and the direct GitHub upload folder.
+
 ## 1.2.0
 
 - Added stable module IDs, GetModule / GetModules, theme snapshots and public lifecycle events.

@@ -1,4 +1,4 @@
-# FLOAT · 水影风格 ClickGUI 1.2
+# FLOAT · 水影风格 ClickGUI 1.4
 
 可上传 GitHub 的 Roblox / Luau 原生 UI 库。**主 UI 和视觉扩展分开**：只需要界面时加载 `ui.lua`；需要视觉功能时另加载 `visuals.lua`，由使用者逐项启用。库自身不下载外部脚本、字体或素材。
 
@@ -9,7 +9,7 @@
 ## 直接体验
 
 - `demo.lua`：独立 UI 示例。根工作区的「多悬浮窗瀑布UI.lua」也是这个版本。
-- `visuals-demo.lua`：独立可选视觉示例，Render 中包含十三个真实视觉开关，初始全部关闭。
+- `visuals-demo.lua`：独立可选视觉示例，Render 中包含十五个真实视觉开关，初始全部关闭。
 - `example.lua`：GitHub Raw 加载主 UI 的最小示例。
 - `visuals.example.lua`：GitHub Raw 加载主 UI，再单独选择视觉扩展的示例。
 
@@ -49,6 +49,8 @@ ui:Finish()
 | Keystrokes / Crosshair | WASD、空格、左右键、CPS 与可调准星 |
 | ESP / NameTags / Tracers | 方框/角框、名称、血量、距离和连线 |
 | Chams | 原生 Highlight，遮挡/显式穿透显示与透明度设置 |
+| Breadcrumbs | 自身移动轨迹线，可调宽度、保留时间、长度和颜色，支持清空 |
+| RemoteView | 观察指定玩家，可切上一个/下一个，返回本机视角并恢复相机 |
 | Fullbright / Ambience / FOV | 光照、环境光/时间/雾、当前相机视野 |
 
 ```lua
@@ -62,6 +64,12 @@ visuals:SetEnabled("ESP", true)
 visuals:SetTarget(targetPlayer)
 visuals:SetEnabled("TargetHUD", true)
 
+visuals:SetEnabled("Breadcrumbs", true)
+visuals:Configure("Breadcrumbs", {Lifetime=5, Width=0.18, MaxLength=100})
+visuals:SetViewTarget(otherPlayer) -- 与 TargetHUD 的目标分开
+visuals:SetEnabled("RemoteView", true)
+-- 也可在 RemoteView 设置中选择 Next player / Previous player / Local view。
+
 -- 单独卸载视觉层，保留 UI。
 visuals:Destroy()
 ```
@@ -74,7 +82,9 @@ visuals:Destroy()
 
 模块左键开启/关闭，右键展开/收起参数。参数区域位于模块行下方，展开后带动后续条目和瀑布布局更新；触屏也可点击行右侧 + / −。分类标题左键拖动，右键折叠；分类 × 仅隐藏该分类。
 
-拖动后进入自由摆放。底部“排布”恢复自动布局，“恢复”找回隐藏分类，“—”收起工作台，底部 × 完全卸载。**RightShift** 显示/隐藏，文本输入时忽略快捷键。收起后左上角小按钮可以重新打开。
+右键设置第一行是 **Bind**：点击键位后按新键；Esc 取消，Backspace / Delete 清除。点击旁边模式切换 Toggle / Hold / Always。支持鼠标左/右/中键；菜单隐藏后模块快捷键继续工作，输入文本时不触发。RightShift 默认预留给菜单。`module:SetKeybind("K","Toggle")` 可以由脚本设置，`Keybind=false` 可以不创建这一行。
+
+拖动后进入自由摆放。底部“排布”恢复自动布局，“恢复”找回隐藏分类，“—”隐藏工作台，底部 × 完全卸载。**默认 RightShift 显示/隐藏**，隐藏后不留任何“ClickGUI / 打开”按钮，再按 RightShift 恢复。文本输入时忽略快捷键。完全卸载后需要重新运行脚本。
 
 UI 示例中 Render → ClickGUI 默认展开，可切换水影蓝 / 紫罗兰 / 石墨 / 雾白，调节不透明度、列数和间距。UI 示例的模块只展示界面状态；真实可选视觉功能在 `visuals.lua` / `visuals-demo.lua` 中，其他业务功能由 Callback 接入。
 
@@ -117,7 +127,7 @@ python sync.py
 
 `sync.py` 重新构建示例后，把白名单内文件直接更新到同目录的 `ui存放/`，不创建 ZIP，不删除目标目录中额外的文件。可用 `--output PATH` 指定目录，用 `--check` 检查目录与源文件是否一致。测试需要 `luau` 和 `luau-compile` 在 PATH 中，或设置 `LUAU_DIR` 指向存放这两个程序的目录。Windows 使用对应 `.exe`。本地原工作区已有 Luau CLI 时会自动复用；发布文件不包含编译器。
 
-当前通过 194 项 UI 检查、67 项视觉接口/恢复检查及 7 项编译检查。测试覆盖默认不启用、不隐式加载、模块事件、独立卸载、原生绘制、同队/距离过滤、角色重生、光照重叠与游戏基线恢复、相机更换和完整清理。尚未在 Roblox 实机中验证。
+当前通过 214 项 UI 检查、100 项视觉接口/恢复检查及 7 项编译检查。新增检查覆盖按键捕获、取消/清除、Toggle/Hold/Always、失焦释放、隐藏时快捷键、HEX 颜色输入与动态下拉列表。原有视觉与清理检查继续通过。尚未在 Roblox 实机中验证。
 
 `checks/scene.json` 导出模拟器中实际创建的原生 GUI 属性；`python checks/preview.py` 使用 Pillow 与 Windows 字体生成预览，字体为近似替代，背景为示意网格。重新运行测试后可以重新生成 scene.json，发布目录不包含该中间文件。
 

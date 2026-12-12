@@ -25,7 +25,7 @@ for _,name in ipairs(Visuals:GetFeatures()) do check(not visuals:IsEnabled(name)
 check(not visuals:Notify('Disabled','Not queued') and #visuals.Notices==0,'notifications do nothing until explicitly enabled')
 local renderPanel=ui:CreatePanel({Id='render',Title='Render'})
 local controls=visuals:CreateControls(renderPanel)
-check(#renderPanel.Items==13 and controls.ESP.Value==false,'optional controls are created separately and default off')
+check(#renderPanel.Items==15 and controls.ESP.Value==false,'optional controls are created separately and default off')
 check(visuals.Layer==nil and visuals.RenderConnection==nil and lighting.Brightness==originals.Brightness,'creating render controls does not enable effects')
 controls.Watermark.Object.Activated:Fire()
 check(visuals:IsEnabled('Watermark') and visuals.Layer~=nil and visuals.Watermark.Frame.Visible,'native click opt-in creates and displays watermark')
@@ -83,6 +83,84 @@ check(visualCamera.FieldOfView==75 and nextCamera.FieldOfView==90,'camera replac
 visuals:SetEnabled('FOV',false)
 check(nextCamera.FieldOfView==65 and not visuals.CameraConnection,'FOV disable restores camera and removes observer')
 
+local localFixture,localCharacter,localHumanoid,localRoot=entity('LocalFixture',100,25)
+services.Players.LocalPlayer.Character=localCharacter
+nextCamera.CameraSubject=localHumanoid; nextCamera.CameraType=Enum.CameraType.Custom
+local ownChildren=#localRoot:GetChildren()
+visuals:SetEnabled('Breadcrumbs',true)
+local crumb=visuals.BreadcrumbRecord
+check(crumb and crumb.Trail.Enabled and crumb.Trail.Parent==localRoot,'Breadcrumbs creates a native Trail on the local root')
+check(#localRoot:GetChildren()==ownChildren+3,'Breadcrumbs owns exactly two attachments and one trail')
+check(crumb.Trail.Attachment0==crumb.Left and crumb.Trail.Attachment1==crumb.Right,'native trail connects the two owned attachments')
+check(crumb.Left.Position.Y==-2.5 and crumb.Trail.Lifetime==5,'trail uses configured foot offset and retention time')
+visuals:Configure('Breadcrumbs',{Lifetime=2,Width=0.4,MaxLength=30,Transparency=0.3})
+check(crumb.Trail.Lifetime==2 and crumb.Trail.MaxLength==30 and crumb.Right.Position.X==0.2,'trail settings update without recreating resources')
+ui:SetTheme('水影蓝'); check(crumb.Color==ui.Theme.Accent,'trail follows UI accent')
+local fixedColor=rgb(1,0,0)
+visuals:Configure('Breadcrumbs',{Color=fixedColor}); ui:SetTheme('紫罗兰')
+check(crumb.Color==fixedColor,'fixed trail color is independent of theme')
+visuals:ClearBreadcrumbs(); check(crumb.Trail.ClearCount==1,'ClearBreadcrumbs clears native history')
+local bad=pcall(function() visuals:Configure('Breadcrumbs',{Lifetime=100}) end)
+check(not bad and crumb.Trail.Lifetime==2,'invalid trail lifetime cannot partially change active settings')
+localHumanoid.Health=0; run.RenderStepped:Fire(0.1)
+check(not visuals.BreadcrumbRecord and crumb.Trail.Parent==nil,'local death releases trail resources')
+local secondLocal,newLocalCharacter,newLocalHumanoid,newLocalRoot=entity('LocalRespawn',100,30)
+services.Players.LocalPlayer.Character=newLocalCharacter; run.RenderStepped:Fire(0.1)
+check(visuals.BreadcrumbRecord and visuals.BreadcrumbRecord.Root==newLocalRoot,'trail follows local character respawn')
+local removedTrail=visuals.BreadcrumbRecord.Trail
+removedTrail:Destroy(); run.RenderStepped:Fire(0.1)
+check(visuals.BreadcrumbRecord.Trail~=removedTrail and visuals.BreadcrumbRecord.Trail.Parent==newLocalRoot,'externally removed trail is safely rebuilt')
+local newTrail=visuals.BreadcrumbRecord.Trail
+visuals:SetEnabled('Breadcrumbs',false)
+check(not visuals.BreadcrumbRecord and newTrail.Parent==nil and #newLocalRoot:GetChildren()==0,'trail disable removes all owned instances immediately')
+
+local observer,observedCharacter,observedHumanoid=entity('ObserverA',100,35)
+local observer2,observedCharacter2,observedHumanoid2=entity('ObserverB',90,40)
+playerList={observer,observer2}
+nextCamera.CameraSubject=newLocalHumanoid
+visuals:SetViewTarget(observer)
+check(nextCamera.CameraSubject==newLocalHumanoid and visuals:GetViewTarget()==observer,'selecting view target does not enable RemoteView')
+visuals:SetEnabled('RemoteView',true)
+check(nextCamera.CameraSubject==observedHumanoid and nextCamera.CameraType==Enum.CameraType.Custom,'RemoteView switches only camera subject and type')
+check(visuals.Target==nil,'RemoteView target is independent of TargetHUD target')
+check(visuals:CycleViewTarget(1)==observer2 and nextCamera.CameraSubject==observedHumanoid2,'next-player control switches to next available player')
+check(visuals:CycleViewTarget(-1)==observer and nextCamera.CameraSubject==observedHumanoid,'previous-player control switches back')
+local thirdLocal,thirdCharacter,thirdHumanoid=entity('LocalBaseline',100,30)
+services.Players.LocalPlayer.Character=thirdCharacter
+nextCamera.CameraSubject=thirdHumanoid
+check(nextCamera.CameraSubject==observedHumanoid,'spectating preserves its target while game updates the local subject')
+visuals:SetEnabled('RemoteView',false)
+check(nextCamera.CameraSubject==thirdHumanoid and not visuals.ViewRecord and not visuals.CameraConnection,'RemoteView disable restores latest game subject and removes observers')
+visuals:SetEnabled('RemoteView',true)
+local viewCamera=makeCamera(77); viewCamera.CameraSubject=thirdHumanoid
+workspace.CurrentCamera=viewCamera; workspace.changed:Fire()
+check(nextCamera.CameraSubject==thirdHumanoid and viewCamera.CameraSubject==observedHumanoid,'RemoteView camera replacement restores old camera and applies new')
+visuals:SetEnabled('FOV',true)
+check(viewCamera.FieldOfView==90 and viewCamera.CameraSubject==observedHumanoid,'FOV and RemoteView compose on the same camera')
+visuals:SetEnabled('RemoteView',false)
+check(viewCamera.CameraSubject==thirdHumanoid and viewCamera.FieldOfView==90 and visuals.CameraConnection~=nil,'disabling RemoteView preserves independent FOV override')
+visuals:SetEnabled('FOV',false)
+check(viewCamera.FieldOfView==77 and not visuals.CameraConnection,'last camera feature releases camera watcher')
+visuals:SetEnabled('RemoteView',true)
+observedHumanoid.Health=0; run.RenderStepped:Fire(0.1)
+check(viewCamera.CameraSubject==thirdHumanoid and not visuals.ViewRecord,'dead view target restores local view')
+local respawned,respawnedCharacter,respawnedHumanoid=entity('ObserverRespawn',100,40)
+observer.Character=respawnedCharacter; run.RenderStepped:Fire(0.1)
+check(viewCamera.CameraSubject==respawnedHumanoid,'RemoteView follows selected player respawn')
+playerList={}; run.RenderStepped:Fire(0.1)
+check(viewCamera.CameraSubject==thirdHumanoid and not visuals:GetViewTarget(),'departing view target clears selection and restores local view')
+check(visuals:CycleViewTarget(1)==nil and not visuals.ViewRecord,'empty player list does not choose an invalid target')
+local viewPart=Instance.new('Part'); viewPart.Name='ViewPart'; viewPart.Parent=hui
+visuals:SetViewTarget(viewPart)
+check(viewCamera.CameraSubject==viewPart,'RemoteView accepts a caller-supplied BasePart outside a character model')
+visuals:SetViewTarget(nil)
+check(viewCamera.CameraSubject==thirdHumanoid,'clearing a part view restores local camera')
+viewPart:Destroy()
+visuals:SetEnabled('RemoteView',false)
+workspace.CurrentCamera=nextCamera; workspace.changed:Fire()
+for _,model in ipairs({localCharacter,newLocalCharacter,thirdCharacter,observedCharacter,observedCharacter2,respawnedCharacter}) do model:Destroy() end
+services.Players.LocalPlayer.Character=nil
+
 local enemy,character,humanoid,root=entity('Fixture',75,30)
 playerList={enemy}; services.Players.LocalPlayer.Team='local'
 visuals:SetEnabled('ESP',true); visuals:SetEnabled('NameTags',true); visuals:SetEnabled('Tracers',true); visuals:SetEnabled('Chams',true)
@@ -123,8 +201,17 @@ ui:Destroy()
 check(liveConnections()==baseConnections and next(renderBindings)==nil,'unloading everything leaves no live listeners')
 
 local newUI=Library:Create(); newUI:Finish()
-local automatic=Visuals:Attach(newUI,{Enabled={Fullbright=true,FOV=true,Crosshair=true}})
+local finalLocal,finalCharacter,finalHumanoid=entity('FinalLocal',100,30)
+services.Players.LocalPlayer.Character=finalCharacter
+nextCamera.CameraSubject=finalHumanoid
+local finalTarget,finalTargetCharacter,finalTargetHumanoid=entity('FinalTarget',100,35)
+playerList={finalTarget}
+local automatic=Visuals:Attach(newUI,{Enabled={Fullbright=true,FOV=true,Crosshair=true,Breadcrumbs=true,RemoteView=true}})
+automatic:SetViewTarget(finalTarget)
+local finalTrail=automatic.BreadcrumbRecord.Trail
 newUI:Destroy()
 check(not automatic.Alive and lighting.Brightness==2.25 and nextCamera.FieldOfView==65,'UI destruction automatically cleans up extension')
+check(finalTrail.Parent==nil and nextCamera.CameraSubject==finalHumanoid,'UI destruction removes Breadcrumbs and restores RemoteView subject')
 check(liveConnections()==baseConnections,'automatic cleanup restores connection baseline')
+finalCharacter:Destroy(); finalTargetCharacter:Destroy()
 print('PASS: '..assertions..' visual opt-in, event API, native overlays, filtering, restoration and lifecycle checks')

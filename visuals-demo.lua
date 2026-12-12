@@ -1,8 +1,8 @@
 -- FLOAT · 可选视觉扩展示例 · 所有视觉功能默认关闭
 local Library=(function()
--- FLOAT 1.2 · native Roblox / Luau ClickGUI, inspired by LiquidBounce.
+-- FLOAT 1.4 · native Roblox / Luau ClickGUI, inspired by LiquidBounce.
 -- No dependencies, HTTP requests, hooks or external assets.
-local Library = {Version = "1.2.0"}
+local Library = {Version = "1.4.0"}
 local Players = game:GetService("Players")
 local Input = game:GetService("UserInputService")
 local Run = game:GetService("RunService")
@@ -187,7 +187,6 @@ function UI:_measure()
     self.Toolbar.Size = UDim2.fromOffset(math.min(620,width-24),38)
     self.Hint.Position=UDim2.fromOffset(14,height-72)
     self.Hint.Size=UDim2.new(1,-28,0,16)
-    self.Launcher.Position = UDim2.fromOffset(16,top)
     local available = math.max(140,width-40)
     local columns = math.min(self.Columns,math.max(1,math.floor((available+self.Gap)/(190+self.Gap))))
     self.ActualColumns = columns
@@ -258,6 +257,111 @@ function UI:_releaseText(panel)
         if item.Object==focused and (not panel or item.Panel==panel or item.Panel.RootPanel==panel) then focused:ReleaseFocus(); break end
     end
 end
+local function inputKey(input)
+    if input.UserInputType==Enum.UserInputType.Keyboard then return input.KeyCode.Name end
+    for _,name in ipairs({"MouseButton1","MouseButton2","MouseButton3"}) do if input.UserInputType==Enum.UserInputType[name] then return name end end
+end
+local function validKey(value)
+    if typeof(value)=="EnumItem" then value=value.Name end
+    if value==nil or value=="" or value=="None" then return "None" end
+    assert(type(value)=="string","Key must be an Enum.KeyCode or key name")
+    if value=="MouseButton1" or value=="MouseButton2" or value=="MouseButton3" then return value end
+    local ok,key=pcall(function() return Enum.KeyCode[value] end)
+    assert(ok and key and value~="Unknown","Unknown key: "..value)
+    return value
+end
+function UI:_releaseKeys()
+    self.KeysDown={}
+    for _,binding in ipairs(self.Keybinds) do binding:_release() end
+end
+function UI:_cancelCapture()
+    local capture=self.KeyCapture
+    if not capture then return end
+    self.KeyCapture=nil
+    if Environment.__FloatKeyCapture==capture then Environment.__FloatKeyCapture=nil end
+    capture:_render()
+end
+function UI:_keyInput(input,processed)
+    local key=inputKey(input)
+    if not key then return false end
+    if self.KeyCapture then
+        local binding=self.KeyCapture
+        Environment.__FloatConsumedInput=input
+        if key=="Escape" then self:_cancelCapture()
+        elseif key=="Backspace" or key=="Delete" then binding:Set("None")
+        elseif key~=self.ToggleKey.Name or binding.AllowMenuKey then binding:Set(key) end
+        return true
+    end
+    if processed or Input:GetFocusedTextBox() or self.KeysDown[key] then return false end
+    self.KeysDown[key]=true
+    local consumed=false
+    for _,binding in ipairs(self.Keybinds) do
+        if binding.Value==key and binding.Mode~="Always" and not binding.Passive then
+            consumed=true
+            if binding.Mode=="Hold" then
+                binding.Held=true; binding.BeforeHold=binding.Target and binding.Target.Value or false
+                binding:_activate(true)
+            else binding:_activate(not binding:GetState()) end
+        end
+    end
+    if consumed then Environment.__FloatConsumedInput=input end
+    return consumed
+end
+function Panel:AddKeybind(options)
+    options=options or {}
+    local ui,item=self.UI,self:_item(28)
+    local label=ui:_text(item.Frame,options.Text or "Bind",11); label.Size=UDim2.new(1,-118,1,0)
+    local keyButton=ui:_button(item.Frame,""); keyButton.Position=UDim2.new(1,-118,0,2); keyButton.Size=UDim2.fromOffset(64,24)
+    local modeButton=ui:_button(item.Frame,""); modeButton.Position=UDim2.new(1,-50,0,2); modeButton.Size=UDim2.fromOffset(50,24)
+    local binding={UI=ui,Target=options.Target,Value=validKey(options.Default),Mode="Toggle",Held=false,Active=false,
+        Object=keyButton,ModeButton=modeButton,AllowMenuKey=options.AllowMenuKey==true,Passive=options.Passive==true}
+    function binding:_render()
+        keyButton.Text=ui.KeyCapture==self and "…" or self.Value
+        modeButton.Text=self.Mode
+    end
+    function binding:GetValue() return self.Value end
+    function binding:GetMode() return self.Mode end
+    function binding:GetState()
+        if self.Mode=="Always" then return true end
+        if self.Mode=="Hold" then return self.Held end
+        if self.Target then return self.Target.Value end
+        return self.Active
+    end
+    function binding:_activate(value)
+        self.Active=value==true
+        if self.Target then self.Target:Set(self.Active) end
+        ui:_call(options.OnState,self.Active)
+    end
+    function binding:_release()
+        if not self.Held then return end
+        self.Held=false
+        self:_activate(self.BeforeHold==true)
+    end
+    function binding:Set(value,silent)
+        value=validKey(value)
+        assert(value=="None" or value~=ui.ToggleKey.Name or self.AllowMenuKey,"Menu key is reserved")
+        self:_release(); self.Value=value; ui:_cancelCapture(); self:_render()
+        if not silent then ui:_call(options.Callback,self.Value,self.Mode) end
+    end
+    binding.SetValue=binding.Set
+    function binding:SetMode(mode,silent)
+        assert(mode=="Toggle" or mode=="Hold" or mode=="Always","Unknown keybind mode")
+        self:_release(); self.Mode=mode; self:_render()
+        if mode=="Always" and self.Target then self:_activate(true) end
+        if not silent then ui:_call(options.Callback,self.Value,self.Mode) end
+    end
+    function binding:BeginCapture()
+        ui:_cancelCapture(); ui.KeyCapture=self; Environment.__FloatKeyCapture=self; self:_render()
+    end
+    binding:SetMode(options.Mode or "Toggle",true)
+    binding:_render(); ui.Keybinds[#ui.Keybinds+1]=binding
+    ui:_connect(keyButton.Activated,function() binding:BeginCapture() end)
+    local function cycle()
+        local modes={"Toggle","Hold","Always"}; binding:SetMode(modes[table.find(modes,binding.Mode)%3+1])
+    end
+    ui:_connect(modeButton.Activated,cycle); ui:_connect(keyButton.MouseButton2Click,cycle)
+    self:_changed(); return binding
+end
 function UI:_mouse(enabled)
     if enabled and not self.MouseSaved then
         self.MouseSaved = {Input.MouseBehavior,Input.MouseIconEnabled}
@@ -276,15 +380,17 @@ end
 function UI:SetVisible(visible)
     if not self.Alive then return end
     self.Visible = visible == true
-    self.Board.Visible, self.Toolbar.Visible, self.Launcher.Visible = self.Visible,self.Visible,not self.Visible
+    self.Board.Visible, self.Toolbar.Visible = self.Visible,self.Visible
     self.Hint.Visible=self.Visible and self.HintsEnabled
     if not self.Visible then self:_stopInteraction(); self:_releaseText() end
+    if not self.Visible then self:_cancelCapture() end
     self:_mouse(self.Visible)
     self:_emit("VisibilityChanged",self.Visible)
 end
 function UI:Destroy(fromGui)
     if not self.Alive then return end
     self.Alive = false
+    self:_cancelCapture(); self:_releaseKeys()
     self:_emit("Destroying")
     self.Interaction = nil
     self:_releaseText()
@@ -305,6 +411,7 @@ function UI:_focus(panel)
 end
 function Panel:_resize()
     local y, width = 0,self.Width-PADDING*2
+    for index=#self.Items,1,-1 do if self.Items[index].Removed then table.remove(self.Items,index) end end
     for _, item in ipairs(self.Items) do
         if item.Measure then item.Height = item.Measure(width) end
         item.Frame.Position = UDim2.fromOffset(0,y)
@@ -322,6 +429,7 @@ end
 function Panel:_item(height)
     local item = {Height=height,Frame=create("Frame",{BackgroundTransparency=1},self.Body)}
     self.Items[#self.Items+1] = item
+    self.UI:_connect(item.Frame.Destroying,function() item.Removed=true; self:_changed() end)
     return item
 end
 function Panel:_changed()
@@ -446,11 +554,27 @@ function Panel:AddDropdown(options)
         local changed=value~=self.Value; self.Value=value; open(false)
         if changed and not silent then ui:_call(options.Callback,value) end
     end
-    for index,value in ipairs(values) do
-        local option=ui:_button(list,tostring(value)); option.BackgroundTransparency=1
-        option.Position=UDim2.fromOffset(6,(index-1)*25); option.Size=UDim2.new(1,-12,0,25)
-        ui:_connect(option.Activated,function() control:Set(value) end)
+    local optionConnections={}
+    local function rebuild()
+        for _,connection in ipairs(optionConnections) do connection:Disconnect() end
+        optionConnections={}
+        for _,child in ipairs(list:GetChildren()) do if child:IsA("GuiObject") then child:Destroy() end end
+        list.Size=UDim2.new(1,0,0,#values*25)
+        for index,value in ipairs(values) do
+            local option=ui:_button(list,tostring(value)); option.BackgroundTransparency=1
+            option.Position=UDim2.fromOffset(6,(index-1)*25); option.Size=UDim2.new(1,-12,0,25)
+            optionConnections[#optionConnections+1]=ui:_connect(option.Activated,function() control:Set(value) end)
+        end
     end
+    function control:SetValues(nextValues,silent)
+        assert(type(nextValues)=="table","Dropdown values must be a table")
+        values=table.clone(nextValues)
+        local before=self.Value
+        if not table.find(values,self.Value) then self.Value=values[1] end
+        rebuild(); open(false)
+        if before~=self.Value and not silent then ui:_call(options.Callback,self.Value) end
+    end
+    rebuild()
     ui:_connect(button.Activated,function() ui:_focus(self); open(not control.Open) end)
     control:Set(options.Default or values[1],true); return control
 end
@@ -472,6 +596,27 @@ function Panel:AddTextBox(options)
     end
     ui:_connect(box.FocusLost,function() control:Set(box.Text) end)
     self:_changed(); return control
+end
+function Panel:AddColorPicker(options)
+    local ui,item=self.UI,self:_item(49)
+    local label=ui:_text(item.Frame,options.Text or "Color",12); label.Size=UDim2.new(1,0,0,20)
+    local swatch=create("Frame",{Position=UDim2.fromOffset(0,24),Size=UDim2.fromOffset(26,23)},item.Frame); rounded(swatch,2)
+    local box=create("TextBox",{Position=UDim2.fromOffset(32,24),Size=UDim2.new(1,-32,0,23),ClearTextOnFocus=false,
+        Text="",Font=FONT,TextSize=12},item.Frame)
+    ui:_bind(box,"BackgroundColor3","Field"); ui:_bind(box,"TextColor3","Text"); rounded(box,2)
+    ui.TextBoxes[#ui.TextBoxes+1]={Object=box,Panel=self}
+    local control={Object=box,Value=options.Default or Color3.fromRGB(255,255,255)}
+    function control:Set(value,silent)
+        assert(typeof(value)=="Color3","ColorPicker expects Color3")
+        local changed=self.Value~=value; self.Value=value; swatch.BackgroundColor3=value
+        box.Text=string.format("#%02X%02X%02X",math.floor(value.R*255+0.5),math.floor(value.G*255+0.5),math.floor(value.B*255+0.5))
+        if changed and not silent then ui:_call(options.Callback,value) end
+    end
+    ui:_connect(box.FocusLost,function()
+        local hex=box.Text:match("^#?(%x%x%x%x%x%x)$")
+        if hex then control:Set(Color3.fromRGB(tonumber(hex:sub(1,2),16),tonumber(hex:sub(3,4),16),tonumber(hex:sub(5,6),16))) else control:Set(control.Value,true) end
+    end)
+    control:Set(control.Value,true); self:_changed(); return control
 end
 function Panel:AddModule(options)
     options=options or {}
@@ -500,6 +645,7 @@ function Panel:AddModule(options)
     end
     function settings:_resize()
         local y=0
+        for index=#self.Items,1,-1 do if self.Items[index].Removed then table.remove(self.Items,index) end end
         for _, child in ipairs(self.Items) do
             if child.Measure then child.Height=child.Measure(math.max(1,self.Width-18)) end
             child.Frame.Position=UDim2.fromOffset(0,y)
@@ -535,11 +681,19 @@ function Panel:AddModule(options)
         if not self.Expanded then ui:_releaseText(settings); ui:_stopInteraction() end
         render(); self.Parent:_changed()
     end
-    for _, method in ipairs({"AddToggle","AddSlider","AddDropdown","AddTextBox","AddButton","AddLabel","AddSection"}) do
+    for _, method in ipairs({"AddToggle","AddSlider","AddDropdown","AddTextBox","AddButton","AddLabel","AddSection","AddKeybind","AddColorPicker"}) do
         control[method]=function(_,...) return settings[method](settings,...) end
     end
     ui.Modules[#ui.Modules+1]=control
     ui.ModuleIds[id]=control
+    if options.Keybind~=false then
+        control.Keybind=settings:AddKeybind({Text="Bind",Default=type(options.Keybind)=="string" and options.Keybind or "None",Target=control})
+        function control:SetKeybind(value,mode)
+            self.Keybind:Set(value)
+            if mode then self.Keybind:SetMode(mode) end
+            return self
+        end
+    end
     ui.Renderers[#ui.Renderers+1]=render; render()
     ui:_connect(row.Activated,function() control:Set(not control.Value) end)
     ui:_connect(row.MouseButton2Click,function() control:SetExpanded(not control.Expanded) end)
@@ -586,7 +740,7 @@ function Library:Create(options)
     options=options or {}
     local old=Environment.__FloatingWaterfallUI
     if type(old)=="table" and type(old.Destroy)=="function" then old:Destroy() end
-    local self=setmetatable({Alive=true,Visible=true,Building=true,Version=Library.Version,Panels={},Modules={},ModuleIds={},Listeners={},Layers={},Connections={},Bindings={},Renderers={},TextBoxes={},
+    local self=setmetatable({Alive=true,Visible=true,Building=true,Version=Library.Version,Panels={},Modules={},ModuleIds={},Listeners={},Layers={},Connections={},Bindings={},Renderers={},TextBoxes={},Keybinds={},KeysDown={},
         Columns=math.clamp(math.floor(finite(options.Columns,6)),1,8),Gap=math.clamp(finite(options.Gap,14),8,36),
         Theme=Themes[options.Theme] or Themes["水影蓝"],ThemeName=Themes[options.Theme] and options.Theme or "水影蓝",
         Transparency=0.12,AutoLayout=true,Front=20,HintsEnabled=true,MouseBinding="FLOAT_Waterfall_Mouse",
@@ -608,14 +762,12 @@ function Library:Create(options)
     local hide=self:_button(self.Toolbar,"—"); hide.Position=UDim2.new(1,-74,0,6); hide.Size=UDim2.fromOffset(28,26)
     local close=self:_button(self.Toolbar,"×"); close.Position=UDim2.new(1,-42,0,6); close.Size=UDim2.fromOffset(28,26)
     self.Hint=self:_text(self.ScreenGui,self.DefaultHint,11); self.Hint.ZIndex=10000; self:_bind(self.Hint,"TextColor3","Muted")
-    self.Launcher=self:_button(self.ScreenGui,"ClickGUI  /  打开"); self.Launcher.Name="RestoreWorkspace"
-    self.Launcher.Size=UDim2.fromOffset(142,38); self.Launcher.Visible=false; self.Launcher.ZIndex=10000; self:_outline(self.Launcher)
     self:_connect(arrange.Activated,function() self:Reflow(true) end)
     self:_connect(restore.Activated,function() self:RestoreAll() end)
     self:_connect(hide.Activated,function() self:SetVisible(false) end)
     self:_connect(close.Activated,function() self:Destroy() end)
-    self:_connect(self.Launcher.Activated,function() self:SetVisible(true) end)
     self:_connect(Input.InputBegan,function(input,processed)
+        if self:_keyInput(input,processed) then return end
         if not processed and not Input:GetFocusedTextBox() and input.KeyCode==self.ToggleKey then self:SetVisible(not self.Visible) end
     end)
     self:_connect(Input.InputChanged,function(input)
@@ -634,10 +786,12 @@ function Library:Create(options)
         end
     end)
     self:_connect(Input.InputEnded,function(input)
+        local key=inputKey(input)
+        if key then self.KeysDown[key]=nil; for _,binding in ipairs(self.Keybinds) do if binding.Value==key then binding:_release() end end end
         local action=self.Interaction
         if action and (action.Input==input or action.Input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType==Enum.UserInputType.MouseButton1) then self:_stopInteraction() end
     end)
-    self:_connect(Input.WindowFocusReleased,function() self:_stopInteraction() end)
+    self:_connect(Input.WindowFocusReleased,function() self:_stopInteraction(); self:_releaseKeys(); self:_cancelCapture() end)
     local function cameraChanged()
         if self.CameraConnection then self.CameraConnection:Disconnect() end
         local camera=Workspace.CurrentCamera
@@ -658,8 +812,8 @@ return Library
 
 end)()
 local Visuals=(function()
--- FLOAT Visuals 1.2.0. Optional client visuals; importing this file changes nothing.
-local Visuals={Version="1.2.0"}
+-- FLOAT Visuals 1.3.0. Optional client visuals; importing this file changes nothing.
+local Visuals={Version="1.3.0"}
 local Run=game:GetService("RunService")
 local Players=game:GetService("Players")
 local Workspace=game:GetService("Workspace")
@@ -667,7 +821,7 @@ local Lighting=game:GetService("Lighting")
 local Input=game:GetService("UserInputService")
 local TextService=game:GetService("TextService")
 local FONT=Enum.Font.SourceSans
-local ORDER={"Watermark","ArrayList","Notifications","TargetHUD","Keystrokes","Crosshair","ESP","NameTags","Tracers","Chams","Fullbright","Ambience","FOV"}
+local ORDER={"Watermark","ArrayList","Notifications","TargetHUD","Keystrokes","Crosshair","ESP","NameTags","Tracers","Chams","Breadcrumbs","RemoteView","Fullbright","Ambience","FOV"}
 local DEFAULTS={
     Watermark={Label="FLOAT",Position=UDim2.fromOffset(16,70)},
     ArrayList={MaxRows=24,Position=UDim2.new(1,-16,0,70)},
@@ -679,12 +833,15 @@ local DEFAULTS={
     NameTags={ShowDistance=true,ShowHealth=true,MaxDistance=1000,EnemiesOnly=true},
     Tracers={Origin="Bottom",MaxDistance=1000,EnemiesOnly=true,UseTheme=true,Color=Color3.fromRGB(69,139,246)},
     Chams={ThroughWalls=false,FillTransparency=0.7,MaxDistance=1000,EnemiesOnly=true,UseTheme=true,Color=Color3.fromRGB(69,139,246)},
+    Breadcrumbs={Lifetime=5,Width=0.18,Offset=-2.5,MaxLength=100,Transparency=0.15,UseTheme=true,Color=Color3.fromRGB(69,139,246)},
+    RemoteView={},
     Fullbright={Brightness=3},
     Ambience={ClockTime=14,Ambient=Color3.fromRGB(145,155,180),OutdoorAmbient=Color3.fromRGB(160,170,195),FogEnd=100000},
     FOV={Value=90},
 }
 local BOUNDS={MaxRows={1,32},Duration={0.5,10},Size={1,30},Gap={0,30},Thickness={1,5},MaxDistance={10,10000},
-    FillTransparency={0,1},Brightness={0,10},ClockTime={0,24},FogEnd={1,1000000},Value={30,120}}
+    FillTransparency={0,1},Brightness={0,10},ClockTime={0,24},FogEnd={1,1000000},Value={30,120},
+    Lifetime={0.1,20},Width={0.02,2},Offset={-10,10},MaxLength={1,1000},Transparency={0,1}}
 local attached=setmetatable({},{__mode="k"})
 local Controller={}; Controller.__index=Controller
 local function finite(value) return type(value)=="number" and value==value and math.abs(value)<math.huge end
@@ -931,9 +1088,136 @@ function Controller:_refreshFOV()
         end
         self.CameraRecord.Applied=self.Options.FOV.Value; camera.FieldOfView=self.Options.FOV.Value
     end
-    if self.Enabled.FOV and not self.CameraConnection then
-        self.CameraConnection=Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() self:_refreshFOV() end)
-    elseif not self.Enabled.FOV and self.CameraConnection then self.CameraConnection:Disconnect(); self.CameraConnection=nil end
+    if (self.Enabled.FOV or self.Enabled.RemoteView) and not self.CameraConnection then
+        self.CameraConnection=Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() self:_refreshFOV(); self:_refreshView() end)
+    elseif not self.Enabled.FOV and not self.Enabled.RemoteView and self.CameraConnection then self.CameraConnection:Disconnect(); self.CameraConnection=nil end
+end
+function Controller:_clearBreadcrumbs()
+    local record=self.BreadcrumbRecord
+    self.BreadcrumbRecord=nil
+    if record then destroy(record.Trail); destroy(record.Left); destroy(record.Right) end
+end
+function Controller:ClearBreadcrumbs()
+    assert(self.Alive,"Visual controller has been destroyed")
+    if self.BreadcrumbRecord and self.BreadcrumbRecord.Trail then self.BreadcrumbRecord.Trail:Clear() end
+    return self
+end
+function Controller:_refreshBreadcrumbs()
+    local player=Players.LocalPlayer
+    local character=player and player.Character
+    local root=character and character.Parent and character:FindFirstChild("HumanoidRootPart")
+    local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+    if humanoid and humanoid.Health<=0 then root=nil end
+    if not self.Enabled.Breadcrumbs or not root then self:_clearBreadcrumbs(); return end
+    if self.BreadcrumbRecord and self.BreadcrumbRecord.Root~=root then self:_clearBreadcrumbs() end
+    if self.BreadcrumbRecord and self.BreadcrumbRecord.Trail and
+        (self.BreadcrumbRecord.Trail.Parent~=root or self.BreadcrumbRecord.Left.Parent~=root or self.BreadcrumbRecord.Right.Parent~=root) then self:_clearBreadcrumbs() end
+    local record=self.BreadcrumbRecord
+    if not record then
+        record={Root=root,Pending=true}; self.BreadcrumbRecord=record
+        self:_dispatch(function()
+            if not self.Enabled.Breadcrumbs or self.BreadcrumbRecord~=record or not root.Parent then return end
+            local ok,reason=pcall(function()
+                record.Left=make("Attachment",{Name="FLOAT_TrailLeft"},root)
+                record.Right=make("Attachment",{Name="FLOAT_TrailRight"},root)
+                record.Trail=make("Trail",{Name="FLOAT_Breadcrumbs",Attachment0=record.Left,Attachment1=record.Right,
+                    FaceCamera=true,LightEmission=0.8,MinLength=0.05,Enabled=false},root)
+                record.Pending=false
+                self:_refreshBreadcrumbs()
+            end)
+            if not ok then self.LastError=tostring(reason); if self.BreadcrumbRecord==record then self:_clearBreadcrumbs() end end
+        end)
+        return
+    end
+    if not record.Trail then return end
+    local options=self.Options.Breadcrumbs
+    local color=self:_color("Breadcrumbs")
+    if record.Options~=options or record.Color~=color then
+        record.Left.Position=Vector3.new(-options.Width/2,options.Offset,0)
+        record.Right.Position=Vector3.new(options.Width/2,options.Offset,0)
+        record.Trail.Lifetime=options.Lifetime; record.Trail.MaxLength=options.MaxLength
+        record.Trail.Color=ColorSequence.new(color)
+        record.Trail.Transparency=NumberSequence.new(options.Transparency,1)
+        record.Trail.WidthScale=NumberSequence.new(1,0)
+        record.Trail.Enabled=true; record.Options=options; record.Color=color
+    end
+end
+local function subjectAlive(subject)
+    return typeof(subject)=="Instance" and subject.Parent~=nil
+end
+function Controller:_restoreView()
+    local record=self.ViewRecord
+    if not record then return end
+    self.ViewRecord=nil
+    for _,connection in ipairs(record.Connections) do connection:Disconnect() end
+    for _,key in ipairs({"CameraType","CameraSubject"}) do
+        if record.Camera[key]==record.Applied[key] then
+            local value=record.Restore[key]
+            if key=="CameraSubject" and not subjectAlive(value) then
+                local player=Players.LocalPlayer
+                value=player and player.Character and (player.Character:FindFirstChildOfClass("Humanoid") or player.Character:FindFirstChild("HumanoidRootPart"))
+            end
+            pcall(function() record.Camera[key]=value end)
+        end
+    end
+end
+function Controller:_refreshView()
+    local camera=Workspace.CurrentCamera
+    if self.ViewTarget and self.ViewTarget:IsA("Player") and not table.find(Players:GetPlayers(),self.ViewTarget) then
+        self.ViewTarget=nil
+        if self.ViewLabel then self.ViewLabel:Set("No view target") end
+    end
+    local model,_,humanoid,root=targetData(self.ViewTarget)
+    local subject=model and (humanoid or root)
+    if self.ViewTarget and self.ViewTarget:IsA("BasePart") then subject=self.ViewTarget end
+    if humanoid and humanoid.Health<=0 then subject=nil end
+    if not subjectAlive(subject) then subject=nil end
+    if self.ViewRecord and (not self.Enabled.RemoteView or not camera or not subject or self.ViewRecord.Camera~=camera) then self:_restoreView() end
+    if self.Enabled.RemoteView and camera and subject then
+        local record=self.ViewRecord
+        if not record then
+            record={Camera=camera,Restore={CameraType=camera.CameraType,CameraSubject=camera.CameraSubject},
+                Applied={},Connections={},Applying=false}
+            self.ViewRecord=record
+            for _,key in ipairs({"CameraType","CameraSubject"}) do
+                record.Connections[#record.Connections+1]=camera:GetPropertyChangedSignal(key):Connect(function()
+                    if not self.Alive or self.ViewRecord~=record or record.Applying then return end
+                    if camera[key]~=record.Applied[key] then
+                        record.Restore[key]=camera[key]; record.Applying=true
+                        pcall(function() camera[key]=record.Applied[key] end)
+                        record.Applying=false
+                    end
+                end)
+            end
+        end
+        record.Applied.CameraSubject=subject; record.Applied.CameraType=Enum.CameraType.Custom
+        record.Applying=true
+        pcall(function() camera.CameraType=record.Applied.CameraType; camera.CameraSubject=subject end)
+        record.Applying=false
+    end
+end
+function Controller:SetViewTarget(target)
+    assert(self.Alive,"Visual controller has been destroyed")
+    assert(target==nil or typeof(target)=="Instance" and (target:IsA("Player") or target:IsA("Model") or target:IsA("BasePart")),"View target must be a Player, Model, BasePart or nil")
+    self.ViewTarget=target
+    if self.ViewLabel then self.ViewLabel:Set(target and (target:IsA("Player") and target.DisplayName or target.Name) or "No view target") end
+    self:_refreshView()
+    return self
+end
+function Controller:GetViewTarget() return self.ViewTarget end
+function Controller:CycleViewTarget(direction)
+    assert(self.Alive and (direction==nil or direction==1 or direction==-1),"Direction must be 1 or -1")
+    local candidates={}
+    for _,player in ipairs(Players:GetPlayers()) do
+        local model,_,humanoid,root=targetData(player)
+        if player~=Players.LocalPlayer and model and (humanoid or root) and (not humanoid or humanoid.Health>0) then candidates[#candidates+1]=player end
+    end
+    table.sort(candidates,function(a,b) return a.Name<b.Name end)
+    if #candidates==0 then self:SetViewTarget(nil); return nil end
+    local index=table.find(candidates,self.ViewTarget)
+    index=index and (index-1+(direction or 1))%#candidates+1 or (direction==-1 and #candidates or 1)
+    self:SetViewTarget(candidates[index])
+    return candidates[index]
 end
 function Controller:_allowed(player,name,distance)
     if not self.Enabled[name] then return false end
@@ -1067,7 +1351,7 @@ function Controller:_drawEntities()
 end
 function Controller:_needsLoop()
     return self.Enabled.Watermark or self.Enabled.ArrayList or self.Enabled.TargetHUD or self.Enabled.Keystrokes or self.Enabled.Crosshair
-        or self:_hasEntities() or self.Enabled.Notifications and #self.Notices>0
+        or self.Enabled.Breadcrumbs or self.Enabled.RemoteView or self:_hasEntities() or self.Enabled.Notifications and #self.Notices>0
 end
 function Controller:_loop()
     if self:_needsLoop() and not self.RenderConnection then
@@ -1088,7 +1372,12 @@ function Controller:_step(delta)
     if self.HUDTimer>=0.05 then self.HUDTimer=0; self:_drawHUD() end
     if self:_hasEntities() then
         if self.RosterTimer>=0.5 then self.RosterTimer=0; self:_reconcile() end
-        if self.EntityTimer>=0.05 then self.EntityTimer=0; self:_drawEntities() end
+    end
+    if self.EntityTimer>=0.05 then
+        self.EntityTimer=0
+        if self:_hasEntities() then self:_drawEntities() end
+        if self.Enabled.Breadcrumbs then self:_refreshBreadcrumbs() end
+        if self.Enabled.RemoteView then self:_refreshView() end
     end
     self:_loop()
 end
@@ -1112,7 +1401,7 @@ function Controller:_input(enabled)
     end
 end
 function Controller:_sync()
-    self:_ensureRoot(); self:_refreshLighting(); self:_refreshFOV(); self:_input(self.Enabled.Keystrokes)
+    self:_ensureRoot(); self:_refreshLighting(); self:_refreshFOV(); self:_refreshView(); self:_refreshBreadcrumbs(); self:_input(self.Enabled.Keystrokes)
     if not self:_hasEntities() then self:_clearEntities() else self:_reconcile() end
     if not self.Enabled.Chams then for _,record in pairs(self.Entities) do destroy(record.Highlight); record.Highlight=nil end end
     self.ListDirty=true; self:_drawHUD(); self:_loop()
@@ -1169,12 +1458,12 @@ function Controller:Destroy()
     if self.RenderConnection then self.RenderConnection:Disconnect(); self.RenderConnection=nil end
     self:_input(false)
     for _,name in ipairs(ORDER) do self.Enabled[name]=false; if self.UI.Alive and self.Controls[name] then self.Controls[name]:Set(false,true) end end
-    self:_refreshLighting(); self:_restoreCamera()
+    self:_refreshLighting(); self:_restoreCamera(); self:_restoreView(); self:_clearBreadcrumbs()
     if self.CameraConnection then self.CameraConnection:Disconnect(); self.CameraConnection=nil end
     self:_clearEntities()
     if self.Layer then self.UI:RemoveLayer(self.Layer); self.Layer=nil end
     if attached[self.UI]==self then attached[self.UI]=nil end
-    self.Notices={}; self.Connections={}; self.Target=nil
+    self.Notices={}; self.Connections={}; self.Target=nil; self.ViewTarget=nil
 end
 function Visuals:Attach(ui,options)
     assert(type(ui)=="table" and ui.Alive and type(ui.On)=="function" and type(ui.CreateLayer)=="function" and type(ui.Dispatch)=="function","FLOAT UI 1.2+ required")
@@ -1195,7 +1484,10 @@ function Visuals:Attach(ui,options)
     self.Connections={ui:On("Destroying",function() self:Destroy() end),ui:On("ModuleChanged",function(module,value)
         self.ListDirty=true
         if self.Enabled.Notifications then self:Notify(module.Name,value and "Enabled" or "Disabled") end
-    end),ui:On("ModuleRegistered",function() self.ListDirty=true end),ui:On("ThemeChanged",function(_,colors) self.Palette=colors; self.ListDirty=true; self:_drawHUD() end)}
+    end),ui:On("ModuleRegistered",function() self.ListDirty=true end),ui:On("ThemeChanged",function(_,colors)
+        self.Palette=colors; self.ListDirty=true; self:_drawHUD()
+        if self.Enabled.Breadcrumbs then self:_refreshBreadcrumbs() end
+    end)}
     attached[ui]=self
     for name,value in pairs(options.Enabled or {}) do if value then self:SetEnabled(name,true) end end
     return self
@@ -1225,6 +1517,15 @@ function Controller:CreateControls(panel,options)
         elseif name=="NameTags" then toggle(module,name,"ShowDistance"); toggle(module,name,"ShowHealth")
         elseif name=="Tracers" then module:AddDropdown({Text="Origin",Values={"Bottom","Center","Mouse"},Default=self.Options[name].Origin,Callback=function(value) if self.Alive then self:Configure(name,{Origin=value}) end end})
         elseif name=="Chams" then toggle(module,name,"ThroughWalls"); slider(module,name,"FillTransparency",0,1,0.05)
+        elseif name=="Breadcrumbs" then
+            slider(module,name,"Lifetime",0.1,20,0.1); slider(module,name,"Width",0.02,2,0.02)
+            slider(module,name,"MaxLength",1,1000); slider(module,name,"Transparency",0,1,0.05)
+            module:AddButton({Text="Clear trail",Callback=function() if self.Alive then self:ClearBreadcrumbs() end end})
+        elseif name=="RemoteView" then
+            self.ViewLabel=module:AddLabel("No view target")
+            module:AddButton({Text="Next player",Callback=function() if self.Alive then self:CycleViewTarget(1) end end})
+            module:AddButton({Text="Previous player",Callback=function() if self.Alive then self:CycleViewTarget(-1) end end})
+            module:AddButton({Text="Local view",Callback=function() if self.Alive then self:SetViewTarget(nil) end end})
         elseif name=="Fullbright" then slider(module,name,"Brightness",0,10,0.1)
         elseif name=="Ambience" then slider(module,name,"ClockTime",0,24,0.25)
         elseif name=="FOV" then slider(module,name,"Value",30,120) end
@@ -1247,6 +1548,8 @@ help:AddButton({Text="Send test notification",Callback=function()
     visuals:Notify("FLOAT","Only shown when Notifications is enabled")
 end})
 help:AddButton({Text="TargetHUD: local player",Callback=function() visuals:SetTarget(game:GetService("Players").LocalPlayer) end})
+help:AddButton({Text="RemoteView: next player",Callback=function() visuals:CycleViewTarget(1) end})
+help:AddLabel("RemoteView 右键设置可切换观察玩家；Breadcrumbs 显示自己的移动轨迹。")
 help:SetExpanded(true)
 local settings=ui:CreatePanel({Id="settings",Title="Interface"})
 settings:AddDropdown({Text="Theme",Values={"水影蓝","紫罗兰","石墨","雾白"},Callback=function(value) ui:SetTheme(value) end})

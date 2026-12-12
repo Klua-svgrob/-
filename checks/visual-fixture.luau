@@ -4,6 +4,9 @@ spec.Part={properties={ClassName=true,Name=true,Parent=true,Position=true},event
 spec.Humanoid={properties={ClassName=true,Name=true,Parent=true,Health=true,MaxHealth=true},events={Destroying=true},ancestors={Humanoid=true,Instance=true}}
 spec.Player={properties={ClassName=true,Name=true,DisplayName=true,Parent=true,Character=true,Team=true,Neutral=true},events={Destroying=true},ancestors={Player=true,Instance=true}}
 spec.Highlight={properties={ClassName=true,Name=true,Parent=true,Enabled=true,Adornee=true,FillColor=true,OutlineColor=true,FillTransparency=true,OutlineTransparency=true,DepthMode=true},events={Destroying=true},ancestors={Highlight=true,Instance=true}}
+spec.Attachment={properties={ClassName=true,Name=true,Parent=true,Position=true},events={Destroying=true},ancestors={Attachment=true,Instance=true}}
+spec.Trail={properties={ClassName=true,Name=true,Parent=true,Attachment0=true,Attachment1=true,FaceCamera=true,LightEmission=true,MinLength=true,Enabled=true,Lifetime=true,MaxLength=true,Color=true,Transparency=true,WidthScale=true},events={Destroying=true},ancestors={Trail=true,Instance=true}}
+function methods:Clear() assert(self.ClassName=='Trail'); rawset(self,'ClearCount',(rawget(self,'ClearCount') or 0)+1) end
 local v3mt={}
 local function v3(x,y,z) return setmetatable({X=x,Y=y,Z=z,__type='Vector3'},v3mt) end
 function v3mt.__sub(a,b) return v3(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
@@ -21,8 +24,8 @@ setmetatable(lighting,{__index=originalLightingMT.__index,__newindex=function(se
     if before~=value then local event=rawget(self,'_events')['property:'..key]; if event then event:Fire() end end
 end})
 local function makeCamera(fov)
-    local values={FieldOfView=fov,ViewportSize=vec(1280,720),CFrame={Position=v3(0,0,0)}}
-    local changes={FieldOfView=signal(),ViewportSize=signal()}
+    local values={FieldOfView=fov,ViewportSize=vec(1280,720),CFrame={Position=v3(0,0,0)},CameraType=Enum.CameraType.Custom}
+    local changes={FieldOfView=signal(),ViewportSize=signal(),CameraType=signal(),CameraSubject=signal()}
     local object={}
     function object:GetPropertyChangedSignal(key) return changes[key] end
     function object:WorldToViewportPoint(point)
